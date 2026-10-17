@@ -1,11 +1,14 @@
 <script>
 	import { Spring, prefersReducedMotion } from 'svelte/motion';
-	import { isTopRarity, rarityLevel, rarityOf } from '#lib/game.svelte.js';
+	import { game, isTopRarity, rarityLevel, rarityOf } from '#lib/game.svelte.js';
 	import { initials } from '#lib/format.js';
 
 	/**
 	 * @type {{
-	 *   card: { name: string, subtitle?: string | null, rarity_id: string, image_url?: string | null },
+	 *   card: {
+	 *     name: string, subtitle?: string | null, rarity_id: string, image_url?: string | null,
+	 *     stat_1?: number | null, stat_2?: number | null
+	 *   },
 	 *   faceDown?: boolean, interactive?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg',
 	 *   glow?: boolean, aura?: boolean, onclick?: () => void
 	 * }}
@@ -30,6 +33,7 @@
 	const level = $derived(rarityLevel(card.rarity_id));
 	const top = $derived(isTopRarity(card.rarity_id));
 	const letter = $derived((rarity?.name ?? '?').charAt(0).toUpperCase());
+	const hasStats = $derived(card.stat_1 != null || card.stat_2 != null);
 
 	function move(/** @type {PointerEvent} */ e) {
 		if (!interactive || faceDown || prefersReducedMotion.current || !el) return;
@@ -84,7 +88,14 @@
 				</div>
 				<div class="foot">
 					{#if card.subtitle}<span class="sub">{card.subtitle}</span>{/if}
-					<span class="rar">{rarity?.name ?? ''}</span>
+					{#if hasStats}
+						<div class="stats">
+							<span>{game.statLabels[0]} <b>{card.stat_1 ?? '?'}</b></span>
+							<span>{game.statLabels[1]} <b>{card.stat_2 ?? '?'}</b></span>
+						</div>
+					{:else}
+						<span class="rar">{rarity?.name ?? ''}</span>
+					{/if}
 				</div>
 				{#if level > 0}<div class="holo"></div>{/if}
 				{#if top}<div class="sparkle"></div>{/if}
@@ -271,6 +282,22 @@
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		color: color-mix(in srgb, var(--rc) 80%, #fff);
+	}
+	.stats {
+		display: flex;
+		justify-content: space-between;
+		margin-top: calc(var(--w) * 0.02);
+		padding-top: calc(var(--w) * 0.025);
+		border-top: 1px solid color-mix(in srgb, var(--rc) 40%, transparent);
+		font-family: var(--mono, monospace);
+		font-size: calc(var(--w) * 0.042);
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: rgb(237 234 228 / 70%);
+	}
+	.stats b {
+		color: #fff;
+		font-weight: 700;
 	}
 	.frame {
 		position: absolute;

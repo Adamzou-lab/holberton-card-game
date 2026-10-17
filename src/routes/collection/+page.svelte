@@ -19,7 +19,9 @@
 		const [cardsRes, mineRes] = await Promise.all([
 			supabase
 				.from('cards')
-				.select('id, name, subtitle, description, rarity_id, image_path, is_active'),
+				.select(
+					'id, name, subtitle, description, rarity_id, image_path, is_active, stat_1, stat_2'
+				),
 			supabase.from('user_cards').select('card_id').eq('owner_id', uid)
 		]);
 		if (cardsRes.error || mineRes.error) {

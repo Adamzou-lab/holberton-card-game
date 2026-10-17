@@ -50,6 +50,9 @@
 				<a href={link.href} class:active={page.url.pathname === link.href}>{link.label}</a>
 			{/each}
 			<span class="soon" title="Bientôt disponible">Échanges <small>bientôt</small></span>
+			{#if game.profile.is_admin}
+				<a href="/admin" class:active={page.url.pathname === '/admin'}>Admin</a>
+			{/if}
 		</nav>
 		<div class="me">
 			<button class="chip" onclick={toggleSound} aria-pressed={!muted}>

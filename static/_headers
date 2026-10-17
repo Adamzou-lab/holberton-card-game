@@ -23,3 +23,7 @@
   Cache-Control: no-store
 /_app/version.json
   Cache-Control: no-store
+/admin
+  Cache-Control: no-store
+/admin/
+  Cache-Control: no-store

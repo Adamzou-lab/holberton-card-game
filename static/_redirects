@@ -6,3 +6,5 @@
 /booster/ /200 200
 /auth/callback /200 200
 /auth/callback/ /200 200
+/admin /200 200
+/admin/ /200 200

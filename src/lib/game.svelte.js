@@ -8,6 +8,7 @@ import { supabase } from './supabase.js';
  *   session: import('@supabase/supabase-js').Session | null,
  *   profile: Profile | null,
  *   rarities: Rarity[],
+ *   statLabels: string[],
  *   boosterSize: number,
  *   nextBoosterAt: number,
  *   clockOffset: number
@@ -21,7 +22,8 @@ export const game = $state({
 	session: null,
 	profile: null,
 	rarities: [],
-	boosterSize: 5,
+	statLabels: ['POW', 'AURA'],
+	boosterSize: 3,
 	nextBoosterAt: 0,
 	/** Écart serveur moins navigateur, en ms. */
 	clockOffset: 0
@@ -46,14 +48,23 @@ async function refresh() {
 		return;
 	}
 	const uid = game.session.user.id;
-	const [profile, rarities] = await Promise.all([
+	const [profile] = await Promise.all([
 		supabase.from('profiles').select('*').eq('id', uid).single(),
-		supabase.from('rarities').select('*').order('sort_order'),
+		refreshCatalog(),
 		refreshBoosterStatus()
 	]);
 	game.profile = profile.data;
-	game.rarities = rarities.data ?? [];
 	game.ready = true;
+}
+
+/** Raretés et noms des stats, à recharger après une modification dans l'administration. */
+export async function refreshCatalog() {
+	const [rarities, settings] = await Promise.all([
+		supabase.from('rarities').select('*').order('sort_order'),
+		supabase.from('game_settings').select('stat_labels').single()
+	]);
+	game.rarities = rarities.data ?? [];
+	if (settings.data?.stat_labels) game.statLabels = settings.data.stat_labels;
 }
 
 export async function refreshBoosterStatus() {
@@ -96,7 +107,15 @@ export async function openBooster() {
 	const { data, error } = await supabase.rpc('open_booster');
 	await refreshBoosterStatus();
 	if (error) throw error;
-	return data;
+	// Le tirage ne renvoie pas les stats : on les ajoute en une requête.
+	const ids = [...new Set(data.map((/** @type {any} */ c) => c.card_id))];
+	const { data: details } = await supabase.from('cards').select('id, stat_1, stat_2').in('id', ids);
+	const byId = new Map((details ?? []).map((d) => [d.id, d]));
+	return data.map((/** @type {any} */ c) => ({
+		...c,
+		stat_1: byId.get(c.card_id)?.stat_1 ?? null,
+		stat_2: byId.get(c.card_id)?.stat_2 ?? null
+	}));
 }
 
 /** @param {string} id */
