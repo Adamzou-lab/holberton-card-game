@@ -53,3 +53,7 @@ begin
   end loop;
 end
 $$;
+
+-- Les échanges se font entre amis : A et B le sont déjà pour les tests locaux.
+insert into public.friendships (requester_id, addressee_id, status, responded_at) values
+  ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003', 'accepted', now());

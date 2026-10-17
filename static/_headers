@@ -27,3 +27,13 @@
   Cache-Control: no-store
 /admin/
   Cache-Control: no-store
+/echanges
+  Cache-Control: no-store
+/echanges/
+  Cache-Control: no-store
+/joueur/*
+  Cache-Control: no-store
+/amis
+  Cache-Control: no-store
+/amis/
+  Cache-Control: no-store

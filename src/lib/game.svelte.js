@@ -1,7 +1,7 @@
 import { supabase } from './supabase.js';
 
 /**
- * @typedef {{ id: string, username: string, avatar_url: string | null, is_admin: boolean }} Profile
+ * @typedef {{ id: string, username: string, nickname: string, avatar_url: string | null, is_admin: boolean }} Profile
  * @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} Rarity
  * @typedef {{
  *   ready: boolean,
@@ -9,6 +9,9 @@ import { supabase } from './supabase.js';
  *   profile: Profile | null,
  *   rarities: Rarity[],
  *   statLabels: string[],
+ *   maxTradeItems: number,
+ *   pendingTrades: number,
+ *   pendingFriends: number,
  *   boosterSize: number,
  *   nextBoosterAt: number,
  *   clockOffset: number
@@ -23,6 +26,11 @@ export const game = $state({
 	profile: null,
 	rarities: [],
 	statLabels: ['POW', 'AURA'],
+	maxTradeItems: 10,
+	/** Offres d'échange reçues en attente (pastille de la barre). */
+	pendingTrades: 0,
+	/** Demandes d'ami reçues en attente. */
+	pendingFriends: 0,
 	boosterSize: 3,
 	nextBoosterAt: 0,
 	/** Écart serveur moins navigateur, en ms. */
@@ -51,7 +59,8 @@ async function refresh() {
 	const [profile] = await Promise.all([
 		supabase.from('profiles').select('*').eq('id', uid).single(),
 		refreshCatalog(),
-		refreshBoosterStatus()
+		refreshBoosterStatus(),
+		refreshPendingTrades()
 	]);
 	game.profile = profile.data;
 	game.ready = true;
@@ -61,10 +70,41 @@ async function refresh() {
 export async function refreshCatalog() {
 	const [rarities, settings] = await Promise.all([
 		supabase.from('rarities').select('*').order('sort_order'),
-		supabase.from('game_settings').select('stat_labels').single()
+		supabase.from('game_settings').select('stat_labels, max_trade_items').single()
 	]);
 	game.rarities = rarities.data ?? [];
 	if (settings.data?.stat_labels) game.statLabels = settings.data.stat_labels;
+	if (settings.data?.max_trade_items) game.maxTradeItems = settings.data.max_trade_items;
+}
+
+export async function refreshPendingTrades() {
+	if (!game.session) return;
+	const uid = game.session.user.id;
+	const [trades, friends] = await Promise.all([
+		supabase
+			.from('trades')
+			.select('id', { count: 'exact', head: true })
+			.eq('recipient_id', uid)
+			.eq('status', 'pending'),
+		supabase
+			.from('friendships')
+			.select('id', { count: 'exact', head: true })
+			.eq('addressee_id', uid)
+			.eq('status', 'pending')
+	]);
+	game.pendingTrades = trades.count ?? 0;
+	game.pendingFriends = friends.count ?? 0;
+}
+
+/** Recharge le profil (après un changement de pseudo par exemple). */
+export async function refreshProfile() {
+	if (!game.session) return;
+	const { data } = await supabase
+		.from('profiles')
+		.select('*')
+		.eq('id', game.session.user.id)
+		.single();
+	if (data) game.profile = data;
 }
 
 export async function refreshBoosterStatus() {

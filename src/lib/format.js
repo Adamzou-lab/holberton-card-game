@@ -52,3 +52,16 @@ export function countByCard(userCards) {
 	for (const { card_id } of userCards) counts.set(card_id, (counts.get(card_id) ?? 0) + 1);
 	return counts;
 }
+
+/**
+ * Date relative courte : « à l'instant », « il y a 5 min », « il y a 3 h », « il y a 2 j ».
+ * @param {string | number | Date} date
+ * @param {number} [now]
+ */
+export function timeAgo(date, now = Date.now()) {
+	const s = Math.max(0, Math.round((now - new Date(date).getTime()) / 1000));
+	if (s < 60) return "à l'instant";
+	if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
+	if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
+	return `il y a ${Math.floor(s / 86400)} j`;
+}

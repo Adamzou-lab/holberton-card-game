@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countByCard, formatCountdown, initials, sortForReveal } from './format.js';
+import { countByCard, formatCountdown, initials, sortForReveal, timeAgo } from './format.js';
 
 describe('formatCountdown', () => {
 	it('affiche « maintenant » quand le délai est écoulé', () => {
@@ -40,5 +40,15 @@ describe('countByCard', () => {
 		expect(counts.get('x')).toBe(2);
 		expect(counts.get('y')).toBe(1);
 		expect(counts.get('z')).toBeUndefined();
+	});
+});
+
+describe('timeAgo', () => {
+	const now = Date.parse('2026-10-17T12:00:00Z');
+	it('affiche une durée relative courte', () => {
+		expect(timeAgo('2026-10-17T11:59:30Z', now)).toBe("à l'instant");
+		expect(timeAgo('2026-10-17T11:55:00Z', now)).toBe('il y a 5 min');
+		expect(timeAgo('2026-10-17T09:00:00Z', now)).toBe('il y a 3 h');
+		expect(timeAgo('2026-10-15T12:00:00Z', now)).toBe('il y a 2 j');
 	});
 });

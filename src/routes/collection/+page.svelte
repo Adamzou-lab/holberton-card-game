@@ -4,6 +4,9 @@
 	import { countByCard } from '#lib/format.js';
 	import { game, rarityOf, withImageUrls } from '#lib/game.svelte.js';
 	import { supabase } from '#lib/supabase.js';
+	import { loadOwners } from '#lib/trades.js';
+	import { relationWith } from '#lib/friend-logic.js';
+	import { loadFriendships, sendFriendRequest } from '#lib/friends.js';
 
 	/** @type {any[]} */
 	let catalog = $state([]);
@@ -58,8 +61,45 @@
 					: catalog.filter((c) => c.rarity_id === filter)
 	);
 
+	/** Joueurs qui possèdent une carte manquante, pour leur proposer un échange. */
+	let whoHas = $state(/** @type {{ card: any, owners: any[] | null } | null} */ (null));
+	let friendships = $state(/** @type {import('#lib/friend-logic.js').Friendship[]} */ ([]));
+	let requested = $state(/** @type {Set<string>} */ (new Set()));
+
+	/** @param {any} card */
+	async function showOwners(card) {
+		whoHas = { card, owners: null };
+		try {
+			const [owners, rows] = await Promise.all([
+				loadOwners(card.id, game.session?.user.id ?? ''),
+				loadFriendships()
+			]);
+			friendships = rows;
+			whoHas = { card, owners };
+		} catch {
+			whoHas = { card, owners: [] };
+		}
+	}
+
+	/** @param {string} playerId */
+	const relationOf = (playerId) => relationWith(friendships, game.session?.user.id ?? '', playerId);
+
+	/** @param {{ id: string, nickname: string }} owner */
+	async function addFriend(owner) {
+		try {
+			await sendFriendRequest(owner.nickname);
+			requested = new Set([...requested, owner.id]);
+			friendships = await loadFriendships();
+		} catch {
+			requested = new Set([...requested, owner.id]);
+		}
+	}
+
 	function onKey(/** @type {KeyboardEvent} */ e) {
-		if (e.key === 'Escape') selected = null;
+		if (e.key === 'Escape') {
+			selected = null;
+			whoHas = null;
+		}
 	}
 </script>
 
@@ -109,9 +149,69 @@
 						<span>?</span>
 						<small>{rarityOf(card.rarity_id)?.name}</small>
 					</div>
+					<button class="who-btn mono" onclick={() => showOwners(card)}>Qui l'a ?</button>
 				{/if}
 			</div>
 		{/each}
+	</div>
+{/if}
+
+{#if whoHas}
+	<div
+		class="overlay"
+		transition:fade={{ duration: 150 }}
+		onclick={(e) => e.target === e.currentTarget && (whoHas = null)}
+		role="presentation"
+	>
+		<div
+			class="owners"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Qui possède cette carte"
+			in:scale={{ duration: 200, start: 0.92 }}
+		>
+			<p class="mono owners-kicker" style:color={rarityOf(whoHas.card.rarity_id)?.color}>
+				Carte {rarityOf(whoHas.card.rarity_id)?.name ?? ''} manquante
+			</p>
+			<h2>Qui la possède ?</h2>
+			{#if whoHas.owners === null}
+				<p class="muted">Recherche...</p>
+			{:else if !whoHas.owners.length}
+				<p class="muted">Personne ne l'a encore. Elle peut sortir dans un booster.</p>
+			{:else}
+				<ul>
+					{#each whoHas.owners as o (o.id)}
+						{@const rel = relationOf(o.id)}
+						<li>
+							<div class="owner-row">
+								<a
+									class="owner-link"
+									href="/joueur/{o.id}{rel === 'friend' ? `?carte=${whoHas.card.id}` : ''}"
+								>
+									{#if o.avatar_url}<img src={o.avatar_url} alt="" />{:else}<span
+											class="avatar-fallback">{o.username.charAt(0)}</span
+										>{/if}
+									<span class="owner-name">{o.username}</span>
+									<span class="mono owner-copies"
+										>{o.copies > 1 ? `x${o.copies} doublon` : 'x1'}</span
+									>
+								</a>
+								{#if rel === 'friend'}
+									<a class="mono go" href="/joueur/{o.id}?carte={whoHas.card.id}">proposer</a>
+								{:else if rel === 'outgoing' || requested.has(o.id)}
+									<span class="mono pending-req">demande envoyée</span>
+								{:else if rel === 'incoming'}
+									<a class="mono go" href="/amis">répondre</a>
+								{:else}
+									<button class="mono go add" onclick={() => addFriend(o)}>ajouter en ami</button>
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<button class="btn ghost" onclick={() => (whoHas = null)}>Fermer</button>
+		</div>
 	</div>
 {/if}
 
@@ -221,6 +321,103 @@
 		border-radius: 999px;
 		background: var(--accent);
 		font-size: 0.55rem;
+	}
+	.who-btn {
+		display: block;
+		margin: 8px auto 0;
+		padding: 4px 10px;
+		border-radius: var(--r-pill);
+		border: 1px solid var(--line2);
+		background: var(--panel);
+		color: var(--fg2);
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		cursor: pointer;
+	}
+	.who-btn:hover {
+		color: var(--fg);
+		border-color: var(--dim);
+	}
+	.owners {
+		display: grid;
+		gap: 12px;
+		width: min(420px, 100%);
+		padding: 22px;
+		border-radius: var(--r-xl);
+		background: var(--bg2);
+		border: 1px solid var(--line2);
+	}
+	.owners h2 {
+		margin: 0;
+	}
+	.owners-kicker {
+		margin: 0;
+		font-size: 0.72rem;
+		text-transform: uppercase;
+		letter-spacing: 0.1em;
+	}
+	.owners ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 4px;
+	}
+	.owner-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 8px 10px;
+		border-radius: var(--r-md);
+		background: var(--panel);
+	}
+	.owner-link {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		text-decoration: none;
+	}
+	.owner-row:hover {
+		background: var(--raise);
+	}
+	.add {
+		background: none;
+		border: 0;
+		padding: 0;
+		cursor: pointer;
+	}
+	.pending-req {
+		font-size: 0.66rem;
+		text-transform: uppercase;
+		color: var(--mut);
+	}
+	.owners img,
+	.avatar-fallback {
+		width: 30px;
+		height: 30px;
+		border-radius: 50%;
+	}
+	.avatar-fallback {
+		display: grid;
+		place-items: center;
+		background: var(--raise);
+		font-weight: 800;
+		text-transform: uppercase;
+	}
+	.owner-name {
+		flex: 1;
+		font-weight: 700;
+	}
+	.owner-copies {
+		font-size: 0.7rem;
+		color: var(--gold);
+	}
+	.go {
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		color: var(--acc2);
+		text-decoration: none;
 	}
 	.missing {
 		width: 150px;

@@ -2,13 +2,24 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
-	import { game, signOut, startGame } from '#lib/game.svelte.js';
+	import { game, refreshPendingTrades, signOut, startGame } from '#lib/game.svelte.js';
 	import { isMuted, setMuted } from '#lib/sfx.js';
 
 	let { children } = $props();
 	let muted = $state(isMuted());
 
 	startGame();
+
+	// Pastille des offres reçues : à chaque changement de page et toutes les minutes.
+	$effect(() => {
+		page.url.pathname;
+		if (game.session) refreshPendingTrades();
+	});
+	$effect(() => {
+		if (!game.session) return;
+		const timer = setInterval(refreshPendingTrades, 60_000);
+		return () => clearInterval(timer);
+	});
 
 	const publicRoutes = ['/', '/auth/callback'];
 	// Pages en plein écran : elles ont leur propre barre.
@@ -49,7 +60,18 @@
 			{#each links as link (link.href)}
 				<a href={link.href} class:active={page.url.pathname === link.href}>{link.label}</a>
 			{/each}
-			<span class="soon" title="Bientôt disponible">Échanges <small>bientôt</small></span>
+			<a href="/echanges" class:active={page.url.pathname === '/echanges'}>
+				Échanges
+				{#if game.pendingTrades}<span class="pending mono" title="Offres reçues en attente"
+						>{game.pendingTrades}</span
+					>{/if}
+			</a>
+			<a href="/amis" class:active={page.url.pathname === '/amis'}>
+				Amis
+				{#if game.pendingFriends}<span class="pending mono" title="Demandes d'ami reçues"
+						>{game.pendingFriends}</span
+					>{/if}
+			</a>
 			{#if game.profile.is_admin}
 				<a href="/admin" class:active={page.url.pathname === '/admin'}>Admin</a>
 			{/if}
@@ -235,8 +257,7 @@
 		display: flex;
 		gap: 4px;
 	}
-	nav a,
-	.soon {
+	nav a {
 		padding: 7px 12px;
 		border-radius: var(--r-pill);
 		text-decoration: none;
@@ -253,16 +274,14 @@
 		background: var(--raise);
 		box-shadow: inset 0 0 0 1px var(--line2);
 	}
-	.soon {
-		color: var(--dim);
-		cursor: default;
-	}
-	.soon small {
-		font-family: var(--mono);
-		font-size: 0.65rem;
-		text-transform: uppercase;
-		color: var(--teal);
+	.pending {
 		margin-left: 4px;
+		padding: 0 6px;
+		border-radius: var(--r-pill);
+		background: var(--acc);
+		color: #fff;
+		font-size: 0.68rem;
+		font-weight: 700;
 	}
 	.me {
 		margin-left: auto;
@@ -338,8 +357,7 @@
 			padding: 10px 16px;
 		}
 		.name,
-		.brand-name,
-		.soon {
+		.brand-name {
 			display: none;
 		}
 	}

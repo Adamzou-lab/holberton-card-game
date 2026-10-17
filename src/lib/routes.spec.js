@@ -14,7 +14,11 @@ function pageRoutes(dir) {
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) routes.push(...pageRoutes(full));
 		else if (entry.name === '+page.svelte') {
-			const rel = relative(ROUTES_DIR, dir).split(sep).join('/');
+			// Les segments à paramètre ([id]) deviennent un joker pour Cloudflare (/joueur/*).
+			const rel = relative(ROUTES_DIR, dir)
+				.split(sep)
+				.map((seg) => (seg.startsWith('[') ? '*' : seg))
+				.join('/');
 			routes.push(rel ? `/${rel}` : '/');
 		}
 	}
@@ -27,8 +31,9 @@ describe('règles Cloudflare Pages', () => {
 
 	for (const route of pageRoutes(ROUTES_DIR)) {
 		it(`la page ${route} est servie et jamais mise en cache`, () => {
-			expect(redirects).toMatch(new RegExp(`^${route} /200 200$`, 'm'));
-			expect(headers).toMatch(new RegExp(`^${route}\\n\\s+Cache-Control: no-store`, 'm'));
+			const r = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			expect(redirects).toMatch(new RegExp(`^${r} /200 200$`, 'm'));
+			expect(headers).toMatch(new RegExp(`^${r}\\n\\s+Cache-Control: no-store`, 'm'));
 		});
 	}
 });
