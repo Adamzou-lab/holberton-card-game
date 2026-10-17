@@ -1,0 +1,8 @@
+# Cloudflare sert 200.html à /200 ; cibler l'URL sans extension évite une redirection 308.
+/ /200 200
+/collection /200 200
+/collection/ /200 200
+/booster /200 200
+/booster/ /200 200
+/auth/callback /200 200
+/auth/callback/ /200 200

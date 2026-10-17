@@ -1,0 +1,348 @@
+<script>
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import favicon from '#lib/assets/favicon.svg';
+	import { game, signOut, startGame } from '#lib/game.svelte.js';
+	import { isMuted, setMuted } from '#lib/sfx.js';
+
+	let { children } = $props();
+	let muted = $state(isMuted());
+
+	startGame();
+
+	const publicRoutes = ['/', '/auth/callback'];
+	// Pages en plein écran : elles ont leur propre barre.
+	const immersiveRoutes = ['/booster'];
+	const immersive = $derived(immersiveRoutes.includes(page.url.pathname));
+	const links = [
+		{ href: '/booster', label: 'Booster' },
+		{ href: '/collection', label: 'Collection' }
+	];
+
+	$effect(() => {
+		if (game.ready && !game.session && !publicRoutes.includes(page.url.pathname)) goto('/');
+	});
+
+	function toggleSound() {
+		muted = !muted;
+		setMuted(muted);
+	}
+
+	async function logout() {
+		await signOut();
+		goto('/');
+	}
+</script>
+
+<svelte:head>
+	<link rel="icon" href={favicon} />
+	<title>Holberton's Card Game</title>
+</svelte:head>
+
+{#if game.session && game.profile && !immersive}
+	<header class="nav">
+		<a class="brand" href="/">
+			<span class="mark"><span class="seahorse"></span></span>
+			<span class="brand-name">Holberton's <em>Card Game</em></span>
+		</a>
+		<nav>
+			{#each links as link (link.href)}
+				<a href={link.href} class:active={page.url.pathname === link.href}>{link.label}</a>
+			{/each}
+			<span class="soon" title="Bientôt disponible">Échanges <small>bientôt</small></span>
+		</nav>
+		<div class="me">
+			<button class="chip" onclick={toggleSound} aria-pressed={!muted}>
+				{muted ? 'son off' : 'son on'}
+			</button>
+			{#if game.profile.avatar_url}
+				<img class="avatar" src={game.profile.avatar_url} alt="" />
+			{/if}
+			<span class="name">{game.profile.username}</span>
+			<button class="chip" onclick={logout}>déconnexion</button>
+		</div>
+	</header>
+{/if}
+
+<main>
+	{#if game.ready}
+		{@render children()}
+	{:else}
+		<div class="boot" aria-label="Chargement"><b><span class="seahorse"></span></b></div>
+	{/if}
+</main>
+
+<style>
+	/* Base Kyara (fond encre, panneaux, étiquettes en chasse fixe) aux couleurs de Holberton. */
+	:global(:root) {
+		color-scheme: dark;
+		--bg: #0e0d12;
+		--bg2: #121117;
+		--panel: #15141a;
+		--panel2: #17161d;
+		--raise: #1e1c26;
+		--line: #25232c;
+		--line2: #2e2b36;
+		--fg: #edeae4;
+		--fg2: #b7b2bd;
+		--mut: #8a8590;
+		--dim: #5a5662;
+		--acc: #e1003c;
+		--acc2: #ff3d6a;
+		--acc-deep: #840124;
+		--acc-soft: rgb(225 0 60 / 12%);
+		--gold: #f5c518;
+		--gold-soft: rgb(245 197 24 / 12%);
+		--teal: #78cdd2;
+		--r-sm: 6px;
+		--r-md: 10px;
+		--r-lg: 14px;
+		--r-xl: 18px;
+		--r-pill: 999px;
+		--disp: 'Host Grotesk', system-ui, sans-serif;
+		--body: 'Host Grotesk', system-ui, sans-serif;
+		--mono: 'JetBrains Mono', ui-monospace, monospace;
+		--pixel: 'Press Start 2P', var(--mono);
+		/* Alias utilisés par les pages */
+		--accent: var(--acc);
+		--muted: var(--fg2);
+	}
+	:global(*) {
+		box-sizing: border-box;
+	}
+	:global(body) {
+		margin: 0;
+		min-height: 100vh;
+		background:
+			radial-gradient(ellipse 80% 50% at 50% -10%, rgb(225 0 60 / 18%), transparent 70%),
+			radial-gradient(circle at 100% 100%, rgb(120 205 210 / 5%), transparent 40%), var(--bg);
+		background-attachment: fixed;
+		color: var(--fg);
+		font-family: var(--body);
+		-webkit-font-smoothing: antialiased;
+	}
+	:global(h1, h2, h3) {
+		font-family: var(--disp);
+		font-weight: 800;
+		letter-spacing: -0.02em;
+	}
+	:global(a) {
+		color: inherit;
+	}
+	:global(.mono) {
+		font-family: var(--mono);
+	}
+
+	/* Hippocampe Holberton : silhouette utilisée comme masque, colorée par le fond. */
+	:global(.seahorse) {
+		display: block;
+		aspect-ratio: 520 / 1074;
+		background: currentColor;
+		-webkit-mask: url('/brand/hippocampe.avif') center / contain no-repeat;
+		mask: url('/brand/hippocampe.avif') center / contain no-repeat;
+	}
+
+	:global(.btn) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		padding: 12px 22px;
+		border: 0;
+		border-radius: var(--r-md);
+		background: linear-gradient(180deg, var(--acc2), var(--acc) 55%);
+		color: #fff;
+		font: inherit;
+		font-family: var(--disp);
+		font-weight: 800;
+		letter-spacing: 0.01em;
+		text-decoration: none;
+		cursor: pointer;
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 25%),
+			0 8px 24px rgb(225 0 60 / 30%);
+		transition:
+			transform 0.15s,
+			filter 0.15s;
+	}
+	:global(.btn:hover:not(:disabled)) {
+		transform: translateY(-1px);
+		filter: brightness(1.08);
+	}
+	:global(.btn:disabled) {
+		opacity: 0.45;
+		cursor: not-allowed;
+		box-shadow: none;
+	}
+	:global(.btn.ghost) {
+		background: var(--panel2);
+		border: 1px solid var(--line2);
+		box-shadow: none;
+		color: var(--fg);
+	}
+	:global(.btn.ghost:hover:not(:disabled)) {
+		border-color: var(--dim);
+	}
+
+	.nav {
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 20px;
+		padding: 12px 24px;
+		border-bottom: 1px solid var(--line);
+		background: rgb(14 13 18 / 82%);
+		backdrop-filter: blur(10px);
+	}
+	.brand {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		text-decoration: none;
+	}
+	.mark {
+		width: 34px;
+		height: 34px;
+		display: grid;
+		place-items: center;
+		border-radius: var(--r-md);
+		background: var(--acc);
+		color: #fff;
+		transform: rotate(-4deg);
+		box-shadow:
+			0 0 0 3px var(--bg),
+			0 0 0 4px rgb(245 197 24 / 55%);
+	}
+	.mark .seahorse {
+		height: 24px;
+	}
+	.brand-name {
+		font-family: var(--disp);
+		font-weight: 800;
+		letter-spacing: -0.01em;
+	}
+	.brand-name em {
+		font-style: normal;
+		color: var(--acc2);
+	}
+	nav {
+		display: flex;
+		gap: 4px;
+	}
+	nav a,
+	.soon {
+		padding: 7px 12px;
+		border-radius: var(--r-pill);
+		text-decoration: none;
+		font-weight: 700;
+		font-size: 0.92rem;
+		color: var(--fg2);
+	}
+	nav a:hover {
+		color: var(--fg);
+		background: var(--panel2);
+	}
+	nav a.active {
+		color: var(--fg);
+		background: var(--raise);
+		box-shadow: inset 0 0 0 1px var(--line2);
+	}
+	.soon {
+		color: var(--dim);
+		cursor: default;
+	}
+	.soon small {
+		font-family: var(--mono);
+		font-size: 0.65rem;
+		text-transform: uppercase;
+		color: var(--teal);
+		margin-left: 4px;
+	}
+	.me {
+		margin-left: auto;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.avatar {
+		width: 28px;
+		height: 28px;
+		border-radius: 50%;
+		box-shadow: 0 0 0 2px var(--line2);
+	}
+	.name {
+		font-weight: 700;
+	}
+	.chip {
+		padding: 5px 10px;
+		border-radius: var(--r-pill);
+		border: 1px solid var(--line2);
+		background: var(--panel);
+		color: var(--mut);
+		font-family: var(--mono);
+		font-size: 0.72rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		cursor: pointer;
+	}
+	.chip:hover {
+		color: var(--fg);
+		border-color: var(--dim);
+	}
+
+	main {
+		padding: 32px 16px 64px;
+		max-width: 1100px;
+		margin: 0 auto;
+	}
+
+	.boot {
+		display: grid;
+		place-items: center;
+		min-height: 60vh;
+	}
+	.boot b {
+		width: 64px;
+		height: 64px;
+		display: grid;
+		place-items: center;
+		border-radius: 16px;
+		background: var(--acc);
+		color: #fff;
+		transform: rotate(-4deg);
+		box-shadow:
+			0 0 0 5px var(--bg),
+			0 0 0 7px var(--gold),
+			0 0 50px rgb(225 0 60 / 45%);
+		animation: breathe 1.4s ease-in-out infinite;
+	}
+	.boot .seahorse {
+		height: 44px;
+	}
+	@keyframes breathe {
+		50% {
+			transform: rotate(-4deg) scale(0.92);
+			opacity: 0.8;
+		}
+	}
+
+	@media (max-width: 640px) {
+		.nav {
+			gap: 10px;
+			padding: 10px 16px;
+		}
+		.name,
+		.brand-name,
+		.soon {
+			display: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.boot b {
+			animation: none;
+		}
+	}
+</style>

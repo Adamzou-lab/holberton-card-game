@@ -1,0 +1,158 @@
+import { supabase } from './supabase.js';
+
+/**
+ * @typedef {{ id: string, username: string, avatar_url: string | null, is_admin: boolean }} Profile
+ * @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} Rarity
+ * @typedef {{
+ *   ready: boolean,
+ *   session: import('@supabase/supabase-js').Session | null,
+ *   profile: Profile | null,
+ *   rarities: Rarity[],
+ *   boosterSize: number,
+ *   nextBoosterAt: number,
+ *   clockOffset: number
+ * }} GameState
+ */
+
+// État partagé de l'application.
+/** @type {GameState} */
+export const game = $state({
+	ready: false,
+	session: null,
+	profile: null,
+	rarities: [],
+	boosterSize: 5,
+	nextBoosterAt: 0,
+	/** Écart serveur moins navigateur, en ms. */
+	clockOffset: 0
+});
+
+let started = false;
+
+export function startGame() {
+	if (started) return;
+	started = true;
+	supabase.auth.onAuthStateChange((_event, session) => {
+		game.session = session;
+		// supabase-js déconseille d'appeler l'API dans ce rappel : on diffère.
+		setTimeout(refresh, 0);
+	});
+}
+
+async function refresh() {
+	if (!game.session) {
+		game.profile = null;
+		game.ready = true;
+		return;
+	}
+	const uid = game.session.user.id;
+	const [profile, rarities] = await Promise.all([
+		supabase.from('profiles').select('*').eq('id', uid).single(),
+		supabase.from('rarities').select('*').order('sort_order'),
+		refreshBoosterStatus()
+	]);
+	game.profile = profile.data;
+	game.rarities = rarities.data ?? [];
+	game.ready = true;
+}
+
+export async function refreshBoosterStatus() {
+	const { data: raw } = await supabase.rpc('booster_status').single();
+	const data =
+		/** @type {{ next_booster_at: string, server_now: string, booster_size: number } | null} */ (
+			raw
+		);
+	if (!data) return;
+	game.nextBoosterAt = new Date(data.next_booster_at).getTime();
+	game.clockOffset = new Date(data.server_now).getTime() - Date.now();
+	game.boosterSize = data.booster_size;
+}
+
+/** Heure du serveur estimée. */
+export function serverNow() {
+	return Date.now() + game.clockOffset;
+}
+
+export function signInWithDiscord() {
+	return supabase.auth.signInWithOAuth({
+		provider: 'discord',
+		options: { redirectTo: `${location.origin}/auth/callback` }
+	});
+}
+
+/** Comptes de test locaux uniquement (voir supabase/seed.sql).
+ * @param {string} email
+ * @param {string} password
+ */
+export function signInDev(email, password) {
+	return supabase.auth.signInWithPassword({ email, password });
+}
+
+export function signOut() {
+	return supabase.auth.signOut();
+}
+
+export async function openBooster() {
+	const { data, error } = await supabase.rpc('open_booster');
+	await refreshBoosterStatus();
+	if (error) throw error;
+	return data;
+}
+
+/** @param {string} id */
+export function rarityOf(id) {
+	return game.rarities.find((r) => r.id === id);
+}
+
+/**
+ * Rang de la rareté : 0 pour la plus basse.
+ * @param {string} id
+ */
+export function rarityLevel(id) {
+	return Math.max(
+		0,
+		game.rarities.findIndex((r) => r.id === id)
+	);
+}
+
+/** @param {string} id */
+export function isTopRarity(id) {
+	return game.rarities.length > 1 && rarityLevel(id) === game.rarities.length - 1;
+}
+
+// Les images sont dans un bucket privé : on demande des liens signés, gardés en cache.
+const URL_LIFETIME_S = 3600;
+/** @type {Map<string, { url: string, expires: number }>} */
+const urlCache = new Map();
+
+/**
+ * @template {{ image_path?: string | null }} T
+ * @param {T[]} cards
+ * @returns {Promise<(T & { image_url: string | null | undefined })[]>}
+ */
+export async function withImageUrls(cards) {
+	const now = Date.now();
+	/** @type {string[]} */
+	const missing = [];
+	for (const { image_path: path } of cards) {
+		if (path && !missing.includes(path) && !((urlCache.get(path)?.expires ?? 0) > now))
+			missing.push(path);
+	}
+	if (missing.length) {
+		const { data } = await supabase.storage
+			.from('card-images')
+			.createSignedUrls(missing, URL_LIFETIME_S);
+		for (const item of data ?? []) {
+			if (item.signedUrl && item.path) {
+				urlCache.set(item.path, {
+					url: item.signedUrl,
+					expires: now + (URL_LIFETIME_S - 60) * 1000
+				});
+			}
+		}
+	}
+	return cards.map((c) => ({
+		...c,
+		image_url: c.image_path ? urlCache.get(c.image_path)?.url : null
+	}));
+}
