@@ -1,5 +1,7 @@
 <script>
 	import Card from '#lib/components/Card.svelte';
+	import MiniPack from '#lib/components/MiniPack.svelte';
+	import { boosterOdds } from '#lib/boosters.js';
 	import { formatCoins } from '#lib/coins.js';
 	import { useServerClock } from '#lib/clock.svelte.js';
 	import { countByCard, formatCountdown, timeAgo } from '#lib/format.js';
@@ -127,6 +129,16 @@
 	const featuredColor = $derived(featured?.color ?? '#e1003c');
 	/** Aucun booster actif : l'admin a fermé l'ouverture (avant un lancement par exemple). */
 	const closed = $derived(boosters.length === 0);
+
+	// Vitrine « Choisis ton booster » : les boosters ouverts, ou tous en « bientôt » si c'est fermé.
+	const shelf = $derived(
+		(closed ? game.boosters : boosters).map((b) => ({ ...b, open: !closed && b.available }))
+	);
+	let pickId = $state(/** @type {string | null} */ (null));
+	const pick = $derived(
+		shelf.find((b) => b.id === pickId) ?? shelf.find((b) => b.id === featured?.id) ?? shelf[0]
+	);
+	const pickOdds = $derived(boosterOdds(game.rarities, pick?.rarity_ids));
 	const bigRarities = $derived(
 		game.rarities
 			.slice(-2)
@@ -319,6 +331,88 @@
 		</p>
 	</article>
 </section>
+
+{#if shelf.length}
+	<section class="showcase" style:--pc={pick?.color ?? '#e1003c'}>
+		<header class="section-head">
+			<div>
+				<p class="kicker mono">Boosters</p>
+				<h2>Choisis ton booster</h2>
+			</div>
+		</header>
+		<div class="show-in">
+			<div class="shelf" role="group" aria-label="Les boosters">
+				{#each shelf as b, i (b.id)}
+					<button
+						class="pk"
+						class:on={b.id === pick?.id}
+						class:dim={!b.open}
+						style:--pc={b.color}
+						style:--i={i}
+						aria-pressed={b.id === pick?.id}
+						onclick={() => (pickId = b.id)}
+					>
+						<span class="pk-glow" aria-hidden="true"></span>
+						<span class="pk-3d">
+							<span class="pk-spin" style:--sheen-delay="{i * 0.9}s">
+								<MiniPack
+									color={b.color}
+									name={b.name}
+									count={game.boosterSize}
+									secret={b.is_secret}
+								/>
+							</span>
+						</span>
+						<span class="pk-name">{b.name}</span>
+						<span class="pk-price mono" class:gratis={b.open}>{b.open ? 'Gratuit' : 'Bientôt'}</span
+						>
+					</button>
+				{/each}
+			</div>
+			{#if pick}
+				<aside class="detail">
+					<p class="kicker mono">{pick.is_secret ? 'Booster secret' : 'Booster'}</p>
+					<h3>{pick.name}</h3>
+					{#if pick.tagline}<p class="detail-sub">{pick.tagline}</p>{/if}
+					<dl class="facts">
+						<div>
+							<dt class="mono">{game.boosterSize}</dt>
+							<dd>cartes par booster</dd>
+						</div>
+						<div>
+							<dt class="mono">{hours} h</dt>
+							<dd>entre deux gratuits</dd>
+						</div>
+						<div>
+							<dt class="mono">{formatCoins(game.boosterPrice)}</dt>
+							<dd>le booster en plus</dd>
+						</div>
+					</dl>
+					{#if pick.is_secret}
+						<p class="detail-sub">Contenu secret : ses cartes se découvrent en l'ouvrant.</p>
+					{:else if pickOdds.length}
+						<ul class="rates" aria-label="Chance par carte">
+							{#each pickOdds as o (o.id)}
+								<li style:--rc={o.color}>
+									<span>{o.name}</span>
+									<i style:width="{Math.max(2, Number(o.pct.replace(',', '.')))}%"></i>
+									<b class="mono">{o.pct} %</b>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if pick.open}
+						<a class="btn big" href="/booster?b={pick.id}">Ouvrir {pick.name}</a>
+					{:else}
+						<p class="soon mono">
+							{closed ? 'Les boosters ouvrent bientôt' : 'Ce booster arrive bientôt'}
+						</p>
+					{/if}
+				</aside>
+			{/if}
+		</div>
+	</section>
+{/if}
 
 <section class="pulls">
 	<header class="section-head">
@@ -608,6 +702,233 @@
 		color: var(--fg2);
 		font-size: 0.9rem;
 		line-height: 1.55;
+	}
+
+	/* ---------- Choisis ton booster ---------- */
+	.showcase {
+		margin-bottom: 56px;
+		padding: 34px clamp(16px, 3vw, 34px) 38px;
+		border-radius: var(--r-xl);
+		border: 1px solid var(--line2);
+		background:
+			radial-gradient(
+				60% 70% at 32% 62%,
+				color-mix(in srgb, var(--pc) 18%, transparent),
+				transparent 70%
+			),
+			linear-gradient(180deg, #0b0a0f, #09080c);
+		transition: background 0.6s;
+	}
+	.show-in {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 30px 48px;
+	}
+	.shelf {
+		--pw: 128px;
+		flex: 999 1 520px;
+		min-width: 0;
+		display: flex;
+		justify-content: safe center;
+		align-items: flex-end;
+		gap: 22px;
+		padding: 16px 8px 0;
+		overflow-x: auto;
+		scroll-snap-type: x mandatory;
+	}
+	.pk {
+		position: relative;
+		flex: none;
+		width: var(--pw);
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		padding: 0 0 4px;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		perspective: 900px;
+		scroll-snap-align: center;
+		filter: brightness(0.62) saturate(0.85);
+		transition:
+			width 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+			filter 0.4s;
+		animation: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+		animation-delay: calc(var(--i) * 90ms);
+	}
+	.pk:hover {
+		filter: brightness(0.88);
+	}
+	.pk.on {
+		width: calc(var(--pw) * 1.3);
+		filter: none;
+		z-index: 2;
+	}
+	.pk.dim:not(.on) {
+		filter: brightness(0.42) saturate(0.4);
+	}
+	.pk:focus-visible {
+		outline: 2px solid var(--pc);
+		outline-offset: 6px;
+		border-radius: 14px;
+	}
+	.pk-3d {
+		position: relative;
+		z-index: 1;
+		width: 100%;
+		transform-style: preserve-3d;
+		transform: rotateY(22deg);
+		transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.pk:hover .pk-3d {
+		transform: rotateY(0deg) translateY(-10px);
+	}
+	.pk.on .pk-3d {
+		transform: none;
+	}
+	.pk-spin {
+		display: block;
+		transform-style: preserve-3d;
+	}
+	/* Le booster choisi se balance doucement, comme sur un présentoir. */
+	.pk.on .pk-spin {
+		animation: spin 6s ease-in-out infinite;
+	}
+	.pk.on:hover .pk-spin {
+		animation-play-state: paused;
+	}
+	.pk-glow {
+		position: absolute;
+		inset: auto 8% 30px;
+		height: 22%;
+		border-radius: 50%;
+		pointer-events: none;
+	}
+	.pk.on .pk-glow {
+		inset: -8% -14% 18%;
+		height: auto;
+		background: radial-gradient(
+			closest-side,
+			color-mix(in srgb, var(--pc) 45%, transparent),
+			transparent 75%
+		);
+	}
+	.pk-name {
+		font-weight: 800;
+		font-size: 0.9rem;
+	}
+	.pk-price {
+		font-size: 0.72rem;
+		color: var(--fg2);
+	}
+	.pk-price.gratis {
+		color: var(--acc2);
+	}
+	@keyframes spin {
+		0%,
+		100% {
+			transform: rotateY(-14deg) rotateX(2deg);
+		}
+		50% {
+			transform: rotateY(14deg) rotateX(-2deg);
+		}
+	}
+	@keyframes rise {
+		from {
+			opacity: 0;
+			transform: translateY(28px);
+		}
+	}
+	.detail {
+		flex: 1 1 280px;
+		display: grid;
+		gap: 12px;
+		align-content: start;
+		max-width: 420px;
+	}
+	.detail .kicker {
+		color: var(--pc);
+	}
+	.detail h3 {
+		margin: 0;
+		font-size: clamp(1.6rem, 4vw, 2.2rem);
+		letter-spacing: -0.02em;
+	}
+	.detail-sub {
+		margin: 0;
+		color: var(--fg2);
+		line-height: 1.5;
+	}
+	.facts {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 10px;
+		margin: 4px 0;
+	}
+	.facts div {
+		padding: 10px 12px;
+		border-radius: var(--r-md);
+		background: rgb(255 255 255 / 4%);
+		border: 1px solid var(--line2);
+	}
+	.facts dt {
+		font-weight: 700;
+		color: var(--fg);
+	}
+	.facts dd {
+		margin: 2px 0 0;
+		font-size: 0.72rem;
+		color: var(--mut);
+	}
+	.rates {
+		display: grid;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: 0.82rem;
+	}
+	.rates li {
+		display: grid;
+		grid-template-columns: 90px 1fr 56px;
+		align-items: center;
+		gap: 10px;
+	}
+	.rates span {
+		color: var(--rc);
+		font-weight: 700;
+	}
+	.rates i {
+		height: 6px;
+		border-radius: 6px;
+		background: var(--rc);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--rc) 60%, transparent);
+	}
+	.rates b {
+		text-align: right;
+		color: var(--fg2);
+		font-size: 0.75rem;
+	}
+	.detail .btn.big {
+		justify-self: start;
+		margin-top: 4px;
+	}
+	.soon {
+		margin: 4px 0 0;
+		font-size: 0.8rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--gold);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.pk,
+		.pk.on .pk-spin {
+			animation: none;
+		}
 	}
 
 	/* ---------- Gros tirages ---------- */

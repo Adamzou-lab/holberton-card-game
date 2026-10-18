@@ -378,6 +378,15 @@
 		.brand-name {
 			display: none;
 		}
+		/* Les onglets défilent plutôt que d'élargir la page sur petit écran. */
+		nav {
+			max-width: 100%;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		nav a {
+			flex: none;
+		}
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.boot b {

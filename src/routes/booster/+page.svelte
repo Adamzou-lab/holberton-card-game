@@ -8,7 +8,7 @@
 	import { buyOptions, formatCoins } from '#lib/coins.js';
 	import { formatCountdown, initials, sortForReveal } from '#lib/format.js';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { dropChances } from '#lib/admin.js';
+	import { boosterOdds } from '#lib/boosters.js';
 	import { markNewCharacters } from '#lib/characters.js';
 	import {
 		buyBoosters,
@@ -151,21 +151,7 @@
 	});
 
 	// Chance de chaque rareté sur une carte, pour le booster choisi (rien pour un booster secret).
-	const odds = $derived.by(() => {
-		if (!selected?.rarity_ids?.length) return [];
-		const chances = dropChances(game.rarities, new Map(selected.rarity_ids.map((id) => [id, 1])));
-		return game.rarities
-			.filter((r) => chances.get(r.id) != null)
-			.map((r) => {
-				const pct = chances.get(r.id) ?? 0;
-				return {
-					id: r.id,
-					name: r.name,
-					color: r.color,
-					pct: pct.toLocaleString('fr-FR', { maximumFractionDigits: pct < 10 ? 1 : 0 })
-				};
-			});
-	});
+	const odds = $derived(boosterOdds(game.rarities, selected?.rarity_ids));
 
 	// Couleur d'ambiance de la scène : celle de la rareté dès qu'elle dépasse commune.
 	const ambient = $derived.by(() => {
