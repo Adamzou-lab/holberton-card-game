@@ -125,6 +125,8 @@
 		return [...list].sort((a, b) => (opened.get(b.id) ?? 0) - (opened.get(a.id) ?? 0))[0];
 	});
 	const featuredColor = $derived(featured?.color ?? '#e1003c');
+	/** Aucun booster actif : l'admin a fermé l'ouverture (avant un lancement par exemple). */
+	const closed = $derived(boosters.length === 0);
 	const bigRarities = $derived(
 		game.rarities
 			.slice(-2)
@@ -162,19 +164,29 @@
 <section class="banner" style:--bc={featuredColor}>
 	<span class="seahorse watermark" aria-hidden="true"></span>
 	<div class="banner-text">
-		<p class="kicker mono">
-			{opened.size ? 'Ton booster préféré' : 'Booster'} · gratuit
-		</p>
-		<h1>{featured?.name ?? 'Holberton'}</h1>
-		<p class="lead">
-			{#if featured?.tagline}{featured.tagline}.{/if}
-			{game.boosterSize} cartes toutes les {hours} h, au choix parmi {boosters.length} booster{boosters.length >
-			1
-				? 's'
-				: ''}.
-		</p>
+		{#if closed}
+			<p class="kicker mono">Boosters · fermés</p>
+			<h1>Bientôt</h1>
+			<p class="lead">
+				Les boosters ne sont pas encore ouverts. Prépare-toi, l'ouverture arrive très vite.
+			</p>
+		{:else}
+			<p class="kicker mono">
+				{opened.size ? 'Ton booster préféré' : 'Booster'} · gratuit
+			</p>
+			<h1>{featured?.name ?? 'Holberton'}</h1>
+			<p class="lead">
+				{#if featured?.tagline}{featured.tagline}.{/if}
+				{game.boosterSize} cartes toutes les {hours} h, au choix parmi {boosters.length} booster{boosters.length >
+				1
+					? 's'
+					: ''}.
+			</p>
+		{/if}
 		<div class="actions">
-			{#if ready}
+			{#if closed}
+				<!-- Rien à ouvrir tant que l'admin n'a pas rouvert les boosters. -->
+			{:else if ready}
 				<a class="btn big" href="/booster?b={featured?.id ?? ''}">Ouvrir le booster</a>
 			{:else}
 				<a
@@ -229,8 +241,14 @@
 <div class="chips">
 	<a class="chip" href="/booster" style:--cc="var(--gold)">
 		<i>{@render icon('pack')}</i>
-		<b class="mono">{ready ? 'prêt' : formatCountdown(remaining)}</b>
-		<span>{ready ? 'booster à ouvrir' : 'avant le prochain booster'}</span>
+		<b class="mono">{closed ? 'fermé' : ready ? 'prêt' : formatCountdown(remaining)}</b>
+		<span
+			>{closed
+				? 'les boosters ouvrent bientôt'
+				: ready
+					? 'booster à ouvrir'
+					: 'avant le prochain booster'}</span
+		>
 	</a>
 	<a class="chip" href="/collection" style:--cc="var(--acc2)">
 		<i>{@render icon('cards')}</i>

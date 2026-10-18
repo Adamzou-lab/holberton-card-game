@@ -537,7 +537,7 @@
 		</div>
 		<div class="bar-right">
 			<span class="chip mono" class:ready={!locked}>
-				{locked ? formatCountdown(remaining) : '1 booster prêt'}
+				{!choices.length ? 'fermé' : locked ? formatCountdown(remaining) : '1 booster prêt'}
 			</span>
 			<span class="chip mono coins">{formatCoins(coins)}</span>
 			<button class="chip mono" onclick={toggleSound} aria-pressed={!muted}>
@@ -598,15 +598,17 @@
 				<div class="controls" class:hidden={phase !== 'ready'}>
 					{#if selected?.tagline}<p class="tagline">{selected.tagline}</p>{/if}
 					<p class="hint mono">
-						{!selected?.available
-							? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
-							: free
-								? 'Glisse le doigt le long du haut pour déchirer'
-								: canOpen
-									? locked
-										? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
-										: 'Le premier est gratuit, les suivants se paient en Hippo Coins'
-									: `Prochain gratuit dans ${formatCountdown(remaining)}`}
+						{!choices.length
+							? 'Les boosters sont fermés pour le moment : ils ouvrent très bientôt'
+							: !selected?.available
+								? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
+								: free
+									? 'Glisse le doigt le long du haut pour déchirer'
+									: canOpen
+										? locked
+											? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
+											: 'Le premier est gratuit, les suivants se paient en Hippo Coins'
+										: `Prochain gratuit dans ${formatCountdown(remaining)}`}
 					</p>
 					{#if selected?.available && amounts.length > 1}
 						<div class="qty" role="group" aria-label="Nombre de boosters à ouvrir">
@@ -622,13 +624,15 @@
 					<button class="open-btn" class:paid={!free} disabled={!canOpen} onclick={open}>
 						<span class="open-main">{amount > 1 ? `Ouvrir ×${amount}` : 'Ouvrir'}</span>
 						<span class="open-side mono">
-							{!selected?.available
-								? 'bientôt'
-								: free
-									? `Gratuit · ${game.boosterSize} cartes`
-									: coins >= cost
-										? formatCoins(cost)
-										: `dans ${formatCountdown(remaining)}`}
+							{!choices.length
+								? 'fermé'
+								: !selected?.available
+									? 'bientôt'
+									: free
+										? `Gratuit · ${game.boosterSize} cartes`
+										: coins >= cost
+											? formatCoins(cost)
+											: `dans ${formatCountdown(remaining)}`}
 						</span>
 					</button>
 					{#if selected?.available && !free && coins < cost}

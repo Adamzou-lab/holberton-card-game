@@ -76,33 +76,21 @@
 		)
 	);
 	const metCharacters = $derived(groups.filter((g) => met.has(g.character.id)));
-	/** Boosters dont au moins une carte est visible : seuls ceux-là ont un filtre. */
+	/** Les filtres de la collection : l'état (toutes, obtenues, manquantes) et le booster. */
 	const shownBoosters = $derived(
 		game.boosters.filter((b) => catalog.some((c) => c.booster_id === b.id))
-	);
-	// Les catégories ne regroupent que des personnages rencontrés, pour ne rien révéler.
-	const shownCategories = $derived(
-		game.categories.filter((c) => metCharacters.some((g) => g.character.category_id === c.id))
 	);
 
 	/** @param {any} card */
 	function keep(card) {
 		if (filter === 'owned') return counts.has(card.id);
 		if (filter === 'missing') return !counts.has(card.id);
-		if (filter.startsWith('r:')) return card.rarity_id === filter.slice(2);
 		if (filter.startsWith('b:')) return card.booster_id === filter.slice(2);
 		return true;
 	}
 
 	const shown = $derived(
-		groups
-			.filter(
-				(g) =>
-					!filter.startsWith('c:') ||
-					(met.has(g.character.id) && g.character.category_id === filter.slice(2))
-			)
-			.map((g) => ({ ...g, cards: g.versions.filter(keep) }))
-			.filter((g) => g.cards.length)
+		groups.map((g) => ({ ...g, cards: g.versions.filter(keep) })).filter((g) => g.cards.length)
 	);
 
 	/**
@@ -180,33 +168,15 @@
 		<button class:on={filter === 'all'} onclick={() => (filter = 'all')}>Toutes</button>
 		<button class:on={filter === 'owned'} onclick={() => (filter = 'owned')}>Obtenues</button>
 		<button class:on={filter === 'missing'} onclick={() => (filter = 'missing')}>Manquantes</button>
-		{#each game.rarities as r (r.id)}
+		{#each shownBoosters as b (b.id)}
 			<button
-				class:on={filter === `r:${r.id}`}
-				style:--rc={r.color}
-				onclick={() => (filter = `r:${r.id}`)}
+				class:on={filter === `b:${b.id}`}
+				style:--rc={b.color}
+				onclick={() => (filter = `b:${b.id}`)}
 			>
-				<i class="dot"></i>{r.name}
+				<i class="dot"></i>{b.name}
 			</button>
 		{/each}
-		{#if shownBoosters.length > 1}
-			{#each shownBoosters as b (b.id)}
-				<button
-					class:on={filter === `b:${b.id}`}
-					style:--rc={b.color}
-					onclick={() => (filter = `b:${b.id}`)}
-				>
-					<i class="dot"></i>{b.name}
-				</button>
-			{/each}
-		{/if}
-		{#if shownCategories.length > 1}
-			{#each shownCategories as c (c.id)}
-				<button class:on={filter === `c:${c.id}`} onclick={() => (filter = `c:${c.id}`)}>
-					{c.name}
-				</button>
-			{/each}
-		{/if}
 	</div>
 </section>
 
