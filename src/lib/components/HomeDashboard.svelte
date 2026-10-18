@@ -1,5 +1,6 @@
 <script>
 	import Card from '#lib/components/Card.svelte';
+	import { formatCoins } from '#lib/coins.js';
 	import { useServerClock } from '#lib/clock.svelte.js';
 	import { countByCard, formatCountdown, timeAgo } from '#lib/format.js';
 	import {
@@ -149,7 +150,8 @@
 		star: 'M12 3.5l2.5 5.3 5.8.7-4.3 4 1.1 5.8L12 16.5l-5.1 2.8 1.1-5.8-4.3-4 5.8-.7z',
 		swap: 'M4 8.5h14l-3.5-3.5 M20 15.5H6l3.5 3.5',
 		friends:
-			'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 20c1-3.4 3.6-5.2 6.5-5.2s5.5 1.8 6.5 5.2 M15.5 4.3a3.5 3.5 0 0 1 0 6.4 M17.5 14.9c2 .6 3.3 2.3 4 5.1'
+			'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 20c1-3.4 3.6-5.2 6.5-5.2s5.5 1.8 6.5 5.2 M15.5 4.3a3.5 3.5 0 0 1 0 6.4 M17.5 14.9c2 .6 3.3 2.3 4 5.1',
+		coin: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z'
 	};
 </script>
 
@@ -240,6 +242,11 @@
 		<b class="mono">{loaded ? `${stats.met}/${stats.characters}` : '...'}</b>
 		<span>personnages rencontrés</span>
 	</a>
+	<a class="chip" href="/collection" style:--cc="var(--gold)">
+		<i>{@render icon('coin')}</i>
+		<b class="mono">{formatCoins(game.profile?.hippo_coins)}</b>
+		<span>Hippo Coins</span>
+	</a>
 	{#if game.pityLeft != null && topRarity}
 		<div class="chip" style:--cc={topRarity.color}>
 			<i>{@render icon('star')}</i>
@@ -288,7 +295,10 @@
 	<article>
 		<span class="num">03</span>
 		<h2>Échange avec tes amis</h2>
-		<p>Ajoute tes amis par pseudo, propose des échanges ou offre-leur tes doublons.</p>
+		<p>
+			Ajoute tes amis par pseudo, propose des échanges ou offre-leur tes doublons. Recycle tes
+			doublons en Hippo Coins pour acheter des boosters en plus.
+		</p>
 	</article>
 </section>
 

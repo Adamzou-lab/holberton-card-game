@@ -17,11 +17,16 @@ insert into public.user_cards (id, owner_id, card_id, obtained_via) values
   ('40000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003',
    (select c.id from public.cards c join public.characters ch on ch.id = c.character_id
      where ch.name = 'Noham' and c.rarity_id = 'legendaire' and c.booster_id = 'holberton'), 'booster');
-insert into public.booster_openings (user_id, opened_at, user_card_ids) values
-  ('00000000-0000-4000-8000-000000000002', now() - interval '1 hour',
-   array['40000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002']::uuid[]),
-  ('00000000-0000-4000-8000-000000000003', now(),
-   array['40000000-0000-4000-8000-000000000003']::uuid[]);
+insert into public.booster_openings (user_id, opened_at, user_card_ids, card_ids)
+select o.user_id, o.opened_at, o.ids,
+       array(select uc.card_id from unnest(o.ids) with ordinality u (id, n)
+               join public.user_cards uc on uc.id = u.id order by u.n)
+  from (values
+    ('00000000-0000-4000-8000-000000000002'::uuid, now() - interval '1 hour',
+     array['40000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000002']::uuid[]),
+    ('00000000-0000-4000-8000-000000000003'::uuid, now(),
+     array['40000000-0000-4000-8000-000000000003']::uuid[])
+  ) as o (user_id, opened_at, ids);
 
 set local role authenticated;
 select set_config('request.jwt.claims',

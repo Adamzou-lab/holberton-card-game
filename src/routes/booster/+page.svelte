@@ -5,11 +5,19 @@
 	import BoosterPack from '#lib/components/BoosterPack.svelte';
 	import Card from '#lib/components/Card.svelte';
 	import { useServerClock } from '#lib/clock.svelte.js';
+	import { buyOptions, formatCoins } from '#lib/coins.js';
 	import { formatCountdown, initials, sortForReveal } from '#lib/format.js';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { dropChances } from '#lib/admin.js';
 	import { markNewCharacters } from '#lib/characters.js';
-	import { game, openBooster, rarityLevel, rarityOf, withImageUrls } from '#lib/game.svelte.js';
+	import {
+		buyBoosters,
+		game,
+		openBooster,
+		rarityLevel,
+		rarityOf,
+		withImageUrls
+	} from '#lib/game.svelte.js';
 	import { Particles } from '#lib/particles.js';
 	import { REVEAL_AT, fxFor, tierOf } from '#lib/rarity-fx.js';
 	import { isMuted, setMuted, sfx } from '#lib/sfx.js';
@@ -60,6 +68,39 @@
 
 	const remaining = $derived(game.nextBoosterAt - clock.now);
 	const locked = $derived(remaining > 0);
+	// Achat avec des Hippo Coins : x1, la moitié du maximum et le maximum (5 au plus).
+	const coins = $derived(game.profile?.hippo_coins ?? 0);
+	const buyChoices = $derived(buyOptions(coins, game.boosterPrice));
+	/** Nombre de boosters ouverts dans la série en cours. */
+	let packs = $state(1);
+
+	// Comme sur Kyara : on choisit le nombre de boosters (×N), puis un seul bouton « Ouvrir ».
+	// Le booster gratuit passe en premier ; au-delà, on paie en Hippo Coins.
+	const amounts = $derived([...new Set([1, ...buyChoices])]);
+	let wanted = $state(1);
+	const amount = $derived(Math.max(...amounts.filter((n) => n <= wanted), 1));
+	const free = $derived(!locked && amount === 1);
+	const cost = $derived(free ? 0 : amount * game.boosterPrice);
+	const canOpen = $derived(!!selected?.available && (free || coins >= cost));
+
+	// Confirmation avant un booster payant (désactivable, retenu sur cet appareil).
+	const WARN = 'hcg-paid-warning';
+	let confirmPaid = $state(/** @type {{ n: number } | null} */ (null));
+	let noWarn = $state(false);
+	/** Change quand on annule : le paquet à moitié déchiré revient à son état initial. */
+	let packKey = $state(0);
+
+	function cancelPaid() {
+		confirmPaid = null;
+		packKey += 1;
+	}
+	function warnEnabled() {
+		try {
+			return localStorage.getItem(WARN) !== 'off';
+		} catch {
+			return true;
+		}
+	}
 	const current = $derived(cards[index]);
 	const currentLevel = $derived(current ? rarityLevel(current.rarity_id) : 0);
 
@@ -153,26 +194,91 @@
 			.sort((a, b) => a.d - b.d);
 	});
 
+	/** Récapitulatif d'une série : de la meilleure carte à la moins rare. */
+	const haul = $derived(
+		cards
+			.map((card, i) => ({ card, i }))
+			.sort((a, b) => rarityLevel(b.card.rarity_id) - rarityLevel(a.card.rarity_id) || a.i - b.i)
+			.map((r) => r.card)
+	);
+
 	const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-	async function tear() {
-		if (phase !== 'ready' || locked || !selected?.available) return;
+	function open() {
+		if (phase !== 'ready' || !canOpen) return;
+		if (free) return tear();
+		if (warnEnabled()) {
+			noWarn = false;
+			confirmPaid = { n: amount };
+			return;
+		}
+		buy(amount);
+	}
+
+	function confirmBuy() {
+		const n = confirmPaid?.n ?? 1;
+		if (noWarn) {
+			try {
+				localStorage.setItem(WARN, 'off');
+			} catch {
+				// Stockage indisponible : la confirmation reviendra la prochaine fois.
+			}
+		}
+		confirmPaid = null;
+		buy(n);
+	}
+
+	/** Relance la même série que celle qu'on vient d'ouvrir. */
+	function again() {
+		const n = packs;
+		restart();
+		wanted = n;
+		open();
+	}
+
+	/** Booster gratuit : soumis au délai. */
+	function tear() {
+		const id = selected?.id;
+		if (locked || !id) return;
+		run(() => openBooster(id), 1);
+	}
+
+	/**
+	 * Boosters achetés en Hippo Coins, ouverts à la suite.
+	 * @param {number} count
+	 */
+	function buy(count) {
+		const id = selected?.id;
+		if (!id) return;
+		run(() => buyBoosters(id, count), count);
+	}
+
+	/**
+	 * Ouverture commune : tirage côté serveur, puis déchirure et révélation de toutes les cartes.
+	 * @param {() => Promise<any[]>} draw
+	 * @param {number} count nombre de boosters ouverts
+	 */
+	async function run(draw, count) {
+		if (phase !== 'ready' || !selected?.available) return;
 		error = '';
 		phase = 'charging';
 		sfx.charge();
 		try {
 			// La montée en tension dure au moins 1,1 s, même si le serveur répond plus vite.
-			const [drawn] = await Promise.all([openBooster(selected.id), wait(1100)]);
+			const [drawn] = await Promise.all([draw(), wait(1100)]);
 			cards = await withImageUrls(markNewCharacters(sortForReveal(drawn, game.rarities)));
+			packs = count;
 		} catch (e) {
 			phase = 'ready';
 			const hint = /** @type {any} */ (e)?.hint;
 			error =
 				hint === 'cooldown'
 					? "Ton prochain booster n'est pas encore prêt."
-					: hint === 'empty_catalog'
-						? "Aucune carte n'est encore disponible."
-						: "Le booster n'a pas pu être ouvert. Réessaie dans un instant.";
+					: hint === 'not_enough_coins'
+						? "Tu n'as pas assez d'Hippo Coins."
+						: hint === 'empty_catalog'
+							? "Aucune carte n'est encore disponible."
+							: "Le booster n'a pas pu être ouvert. Réessaie dans un instant.";
 			return;
 		}
 		sfx.tear();
@@ -296,6 +402,35 @@
 		}
 	}
 
+	// « Passer à la prochaine Épique ou + » dans les grosses séries, comme sur Kyara.
+	const skipLevel = $derived(
+		Math.max(
+			Math.min(2, game.rarities.length - 1),
+			current ? rarityLevel(current.rarity_id) + 1 : 0
+		)
+	);
+	const skipTo = $derived.by(() => {
+		for (let i = index + 1; i < cards.length; i++) {
+			if (rarityLevel(cards[i].rarity_id) >= skipLevel) return i;
+		}
+		return -1;
+	});
+	const skipLabel = $derived(
+		skipLevel >= game.rarities.length - 1
+			? `Passer à la prochaine ${game.rarities.at(-1)?.name ?? ''}`
+			: `Passer à la prochaine ${game.rarities[skipLevel]?.name ?? ''} ou +`
+	);
+
+	function skip() {
+		if (phase !== 'reveal' || busy || skipTo < 0) return;
+		rays = null;
+		stamp = null;
+		banner = null;
+		flipped = false;
+		index = skipTo;
+		sfx.whoosh();
+	}
+
 	function revealAll() {
 		if (phase !== 'reveal' || busy) return;
 		rays = null;
@@ -318,6 +453,10 @@
 	}
 
 	function onKey(/** @type {KeyboardEvent} */ e) {
+		if (confirmPaid && e.key === 'Escape') {
+			cancelPaid();
+			return;
+		}
 		if (phase !== 'reveal') return;
 		if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
 			e.preventDefault();
@@ -400,6 +539,7 @@
 			<span class="chip mono" class:ready={!locked}>
 				{locked ? formatCountdown(remaining) : '1 booster prêt'}
 			</span>
+			<span class="chip mono coins">{formatCoins(coins)}</span>
 			<button class="chip mono" onclick={toggleSound} aria-pressed={!muted}>
 				{muted ? 'son off' : 'son on'}
 			</button>
@@ -444,34 +584,61 @@
 						{/each}
 					</div>
 				{/if}
-				<BoosterPack
-					{phase}
-					disabled={(locked || !selected?.available) && phase === 'ready'}
-					count={game.boosterSize}
-					color={packColor}
-					name={selected?.name ?? 'Holberton'}
-					ontear={tear}
-				/>
+				{#key packKey}
+					<BoosterPack
+						{phase}
+						disabled={!canOpen && phase === 'ready'}
+						count={game.boosterSize}
+						color={packColor}
+						name={selected?.name ?? 'Holberton'}
+						ontear={open}
+					/>
+				{/key}
 
 				<div class="controls" class:hidden={phase !== 'ready'}>
 					{#if selected?.tagline}<p class="tagline">{selected.tagline}</p>{/if}
 					<p class="hint mono">
 						{!selected?.available
 							? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
-							: locked
-								? 'Reviens quand le compte à rebours est terminé'
-								: 'Glisse le doigt le long du haut pour déchirer'}
+							: free
+								? 'Glisse le doigt le long du haut pour déchirer'
+								: canOpen
+									? locked
+										? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
+										: 'Le premier est gratuit, les suivants se paient en Hippo Coins'
+									: `Prochain gratuit dans ${formatCountdown(remaining)}`}
 					</p>
-					<button class="open-btn" disabled={locked || !selected?.available} onclick={tear}>
-						<span class="open-main">Ouvrir</span>
+					{#if selected?.available && amounts.length > 1}
+						<div class="qty" role="group" aria-label="Nombre de boosters à ouvrir">
+							{#each amounts as n (n)}
+								<button
+									class:on={amount === n}
+									aria-pressed={amount === n}
+									onclick={() => (wanted = n)}>×{n}</button
+								>
+							{/each}
+						</div>
+					{/if}
+					<button class="open-btn" class:paid={!free} disabled={!canOpen} onclick={open}>
+						<span class="open-main">{amount > 1 ? `Ouvrir ×${amount}` : 'Ouvrir'}</span>
 						<span class="open-side mono">
 							{!selected?.available
 								? 'bientôt'
-								: locked
-									? `dans ${formatCountdown(remaining)}`
-									: `Gratuit · ${game.boosterSize} cartes`}
+								: free
+									? `Gratuit · ${game.boosterSize} cartes`
+									: coins >= cost
+										? formatCoins(cost)
+										: `dans ${formatCountdown(remaining)}`}
 						</span>
 					</button>
+					{#if selected?.available && !free && coins < cost}
+						<p class="odds mono">
+							Il te faut {formatCoins(cost)} pour en ouvrir un maintenant, tu as {formatCoins(
+								coins
+							)}.
+							<a href="/collection">Recycle tes doublons</a>
+						</p>
+					{/if}
 					{#if selected?.is_secret}
 						<p class="odds mono">Contenu secret : ses cartes se découvrent en l'ouvrant</p>
 					{:else if odds.length}
@@ -566,6 +733,11 @@
 							<h1 class="cap-name">{current.name}</h1>
 							{#if current.title}<p class="cap-title">{current.title}</p>{/if}
 							{#if current.subtitle}<p class="cap-sub">{current.subtitle}</p>{/if}
+							{#if !current.is_new}
+								<p class="cap-dup mono">
+									Doublon · +{formatCoins(rarityOf(current.rarity_id)?.recycle_value ?? 0)} si recyclé
+								</p>
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -594,37 +766,72 @@
 					<span class="mono">
 						{flipped ? 'Glisse ou touche pour la suivante' : 'Touche la carte pour la retourner'}
 					</span>
+					{#if cards.length >= 10 && skipTo > index}
+						<button class="chip-btn" onclick={skip}>{skipLabel}</button>
+					{/if}
 					<button class="chip-btn" onclick={revealAll}>Tout révéler</button>
 				</div>
 				<p class="keys mono">Espace : suivante · Échap : tout révéler</p>
 			</section>
 		{:else if phase === 'summary'}
 			<section class="summary">
+				{#if packs > 1}
+					<p class="best-label mono">{packs} boosters · {cards.length} cartes</p>
+				{/if}
 				<p class="best-label mono">Meilleure carte</p>
-				<div class="fan" style:--n={fan.length}>
-					{#each fan as f, i (f.card.user_card_id)}
-						<div
-							class="fan-card"
-							class:best={f.d === 0}
-							style:--d={f.d}
-							style:--ad={Math.abs(f.d)}
-							in:fly={{ y: 120, delay: 80 + i * 90, duration: 480, easing: cubicOut }}
-						>
-							<Card card={f.card} size="sm" aura={f.d === 0} />
-							{#if f.card.is_new_character}
-								<span class="new small char">Nouveau personnage</span>
-							{:else if f.card.is_new}
-								<span class="new small">Nouvelle version</span>
-							{/if}
-						</div>
-					{/each}
-				</div>
+				{#if cards.length > 5}
+					<div class="haul">
+						{#each haul as card, i (card.user_card_id)}
+							<div
+								class="haul-card"
+								class:best={i === 0}
+								in:fly={{ y: 60, delay: 60 + i * 45, duration: 380, easing: cubicOut }}
+							>
+								<Card {card} size="sm" aura={i === 0} />
+								{#if card.is_new_character}
+									<span class="new small char">Nouveau personnage</span>
+								{:else if card.is_new}
+									<span class="new small">Nouvelle version</span>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<div class="fan" style:--n={fan.length}>
+						{#each fan as f, i (f.card.user_card_id)}
+							<div
+								class="fan-card"
+								class:best={f.d === 0}
+								style:--d={f.d}
+								style:--ad={Math.abs(f.d)}
+								in:fly={{ y: 120, delay: 80 + i * 90, duration: 480, easing: cubicOut }}
+							>
+								<Card card={f.card} size="sm" aura={f.d === 0} />
+								{#if f.card.is_new_character}
+									<span class="new small char">Nouveau personnage</span>
+								{:else if f.card.is_new}
+									<span class="new small">Nouvelle version</span>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				{/if}
 
 				<div class="summary-actions">
-					<button class="open-btn" disabled={locked} onclick={restart}>
+					{#if packs > 1 && coins >= packs * game.boosterPrice}
+						<button class="open-btn paid" onclick={again}>
+							<span class="open-main">Ouvrir encore ×{packs}</span>
+							<span class="open-side mono">{formatCoins(packs * game.boosterPrice)}</span>
+						</button>
+					{/if}
+					<button class="open-btn" disabled={locked && !buyChoices.length} onclick={restart}>
 						<span class="open-main">Ouvrir un autre</span>
 						<span class="open-side mono"
-							>{locked ? `dans ${formatCountdown(remaining)}` : 'prêt'}</span
+							>{!locked
+								? 'prêt'
+								: buyChoices.length
+									? 'avec tes Hippo Coins'
+									: `dans ${formatCountdown(remaining)}`}</span
 						>
 					</button>
 					<a class="chip-btn" href="/collection">Voir la collection</a>
@@ -633,6 +840,44 @@
 			</section>
 		{/if}
 	</main>
+
+	{#if confirmPaid}
+		<div
+			class="paid-overlay"
+			role="presentation"
+			onclick={(e) => e.target === e.currentTarget && cancelPaid()}
+		>
+			<div class="paid-box" role="dialog" aria-modal="true" aria-label="Booster payant">
+				<p class="mono paid-kicker">Booster payant</p>
+				<h2>
+					{confirmPaid.n > 1
+						? `${confirmPaid.n} boosters ${selected?.name ?? ''}`
+						: `Booster ${selected?.name ?? ''}`}
+				</h2>
+				<p class="muted-line">
+					{locked
+						? `Ton booster gratuit revient dans ${formatCountdown(remaining)}.`
+						: 'Le booster gratuit ne compte que pour un seul booster à la fois.'}
+				</p>
+				<p class="mono balance">
+					Ton solde : {formatCoins(coins)} → {formatCoins(
+						coins - confirmPaid.n * game.boosterPrice
+					)}
+				</p>
+				<label class="no-warn">
+					<input type="checkbox" bind:checked={noWarn} />
+					Ne plus me prévenir
+				</label>
+				<div class="paid-actions">
+					<button class="chip-btn" onclick={cancelPaid}>Annuler</button>
+					<button class="open-btn paid" onclick={confirmBuy}>
+						<span class="open-main">Ouvrir</span>
+						<span class="open-side mono">{formatCoins(confirmPaid.n * game.boosterPrice)}</span>
+					</button>
+				</div>
+			</div>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -1018,7 +1263,10 @@
 	}
 	.strip {
 		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
 		gap: 6px;
+		max-width: min(520px, 92vw);
 	}
 	.mini {
 		width: 24px;
@@ -1112,6 +1360,123 @@
 	}
 	.fan-card:hover {
 		z-index: 30;
+	}
+	/* Récapitulatif d'une série : toutes les cartes, la meilleure en premier. */
+	.haul {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 22px 16px;
+		max-width: 920px;
+		padding: 24px 0 30px;
+	}
+	.haul-card {
+		position: relative;
+	}
+	.haul-card.best {
+		transform: scale(1.06);
+	}
+	.qty {
+		display: flex;
+		gap: 6px;
+		padding: 4px;
+		border-radius: var(--r-pill);
+		background: rgb(21 20 26 / 80%);
+		border: 1px solid var(--line2);
+	}
+	.qty button {
+		min-width: 46px;
+		padding: 6px 12px;
+		border: 0;
+		border-radius: var(--r-pill);
+		background: none;
+		color: var(--fg2);
+		font-family: var(--mono);
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.qty button.on {
+		background: color-mix(in srgb, var(--oc) 30%, var(--raise));
+		color: #fff;
+	}
+	.open-btn.paid:not(:disabled) {
+		background: linear-gradient(180deg, #ffd84d, var(--gold) 60%);
+		color: #1b1400;
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 45%),
+			0 10px 30px rgb(245 197 24 / 30%);
+	}
+	.open-btn.paid .open-side {
+		border-left-color: rgb(27 20 0 / 30%);
+	}
+	.cap-dup {
+		margin: 4px 0 0;
+		font-size: 0.72rem;
+		color: var(--gold);
+	}
+	.paid-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 50;
+		display: grid;
+		place-items: center;
+		padding: 16px;
+		background: rgb(8 7 11 / 75%);
+		backdrop-filter: blur(6px);
+	}
+	.paid-box {
+		display: grid;
+		gap: 10px;
+		width: min(400px, 100%);
+		padding: 22px;
+		border-radius: var(--r-xl);
+		background: var(--bg2);
+		border: 1px solid rgb(245 197 24 / 35%);
+		box-shadow: 0 30px 80px rgb(0 0 0 / 55%);
+	}
+	.paid-box h2 {
+		margin: 0;
+	}
+	.paid-kicker {
+		margin: 0;
+		font-size: 0.72rem;
+		text-transform: uppercase;
+		letter-spacing: 0.12em;
+		color: var(--gold);
+	}
+	.muted-line {
+		margin: 0;
+		color: var(--fg2);
+		font-size: 0.9rem;
+	}
+	.balance {
+		margin: 4px 0;
+		font-size: 0.95rem;
+	}
+	.no-warn {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 0.85rem;
+		color: var(--fg2);
+	}
+	.no-warn input {
+		width: 16px;
+		height: 16px;
+		accent-color: var(--gold);
+	}
+	.paid-actions {
+		display: flex;
+		justify-content: flex-end;
+		align-items: center;
+		gap: 10px;
+		margin-top: 6px;
+	}
+	.odds a {
+		color: var(--gold);
+	}
+	.chip.coins {
+		color: var(--gold);
 	}
 	.summary-actions {
 		display: flex;

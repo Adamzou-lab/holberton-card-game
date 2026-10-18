@@ -2,8 +2,14 @@ import { intervalToHours } from './admin.js';
 import { supabase } from './supabase.js';
 
 /**
- * @typedef {{ id: string, username: string, nickname: string, avatar_url: string | null, is_admin: boolean }} Profile
- * @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} Rarity
+ * @typedef {{
+ *   id: string, username: string, nickname: string, avatar_url: string | null, is_admin: boolean,
+ *   hippo_coins: number
+ * }} Profile
+ * @typedef {{
+ *   id: string, name: string, color: string, drop_weight: number, sort_order: number,
+ *   recycle_value?: number
+ * }} Rarity
  * @typedef {{ id: string, name: string, sort_order: number }} Category
  * @typedef {{
  *   id: string, name: string, color: string, tagline: string | null, is_secret: boolean,
@@ -23,6 +29,7 @@ import { supabase } from './supabase.js';
  *   pendingFriends: number,
  *   boosterSize: number,
  *   boosterCooldownMs: number,
+ *   boosterPrice: number,
  *   nextBoosterAt: number,
  *   pityLeft: number | null,
  *   clockOffset: number
@@ -49,6 +56,8 @@ export const game = $state({
 	boosterSize: 3,
 	/** Délai entre deux boosters, en ms. */
 	boosterCooldownMs: 5 * 3600 * 1000,
+	/** Prix d'un booster en Hippo Coins. */
+	boosterPrice: 100,
 	nextBoosterAt: 0,
 	/** Boosters restants avant la garantie de la rareté la plus haute (null : désactivée). */
 	pityLeft: null,
@@ -91,13 +100,17 @@ export async function refreshCatalog() {
 		supabase.from('rarities').select('*').order('sort_order'),
 		supabase.from('character_categories').select('*').order('sort_order'),
 		supabase.rpc('booster_list'),
-		supabase.from('game_settings').select('stat_labels, max_trade_items, booster_cooldown').single()
+		supabase
+			.from('game_settings')
+			.select('stat_labels, max_trade_items, booster_cooldown, booster_price')
+			.single()
 	]);
 	game.rarities = rarities.data ?? [];
 	game.categories = categories.data ?? [];
 	game.boosters = boosters.data ?? [];
 	if (settings.data?.stat_labels) game.statLabels = settings.data.stat_labels;
 	if (settings.data?.max_trade_items) game.maxTradeItems = settings.data.max_trade_items;
+	if (settings.data?.booster_price) game.boosterPrice = settings.data.booster_price;
 	if (settings.data?.booster_cooldown != null) {
 		game.boosterCooldownMs = intervalToHours(settings.data.booster_cooldown) * 3600 * 1000;
 	}
@@ -188,6 +201,45 @@ export async function openBooster(boosterId) {
 	await refreshBoosterStatus();
 	if (error) throw error;
 	return data;
+}
+
+/**
+ * Achète et ouvre de 1 à 5 boosters avec des Hippo Coins (sans toucher au délai du gratuit).
+ * @param {string} boosterId
+ * @param {number} count
+ * @returns {Promise<(DrawnCard & { pack: number })[]>}
+ */
+export async function buyBoosters(boosterId, count) {
+	const { data, error } = await supabase.rpc('buy_boosters', {
+		p_booster: boosterId,
+		p_count: count
+	});
+	await refreshProfile();
+	if (error) throw error;
+	return data;
+}
+
+/**
+ * Doublons recyclables (tous, ou ceux d'une carte) et Hippo Coins qu'ils rapportent.
+ * @param {string | null} [cardId]
+ * @returns {Promise<{ copies: number, coins: number }>}
+ */
+export async function recyclePreview(cardId = null) {
+	const { data, error } = await supabase.rpc('recycle_preview', { p_card_id: cardId }).single();
+	if (error) throw error;
+	return /** @type {{ copies: number, coins: number }} */ (data);
+}
+
+/**
+ * Recycle les doublons (tous, ou ceux d'une carte) : on garde toujours un exemplaire.
+ * @param {string | null} [cardId]
+ * @returns {Promise<{ copies: number, coins: number }>}
+ */
+export async function recycleDuplicates(cardId = null) {
+	const { data, error } = await supabase.rpc('recycle_duplicates', { p_card_id: cardId }).single();
+	await refreshProfile();
+	if (error) throw error;
+	return /** @type {{ copies: number, coins: number }} */ (data);
 }
 
 /** @param {string | null | undefined} id */

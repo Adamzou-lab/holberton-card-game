@@ -1,12 +1,12 @@
 -- Données de développement LOCAL uniquement (appliquées par `supabase db reset`, jamais en production).
 -- Les raretés et cartes ci-dessous sont des exemples ; les personnages viennent des migrations.
 
-insert into public.rarities (id, name, color, drop_weight, sort_order) values
-  ('commune', 'Commune', '#b5b1bb', 58.5, 1),
-  ('rare', 'Rare', '#4d9bff', 28, 2),
-  ('epique', 'Épique', '#b072ff', 10, 3),
-  ('legendaire', 'Légendaire', '#f5c518', 3, 4),
-  ('mythique', 'Mythique', '#ff3d6a', 0.5, 5);
+insert into public.rarities (id, name, color, drop_weight, sort_order, recycle_value) values
+  ('commune', 'Commune', '#b5b1bb', 58.5, 1, 5),
+  ('rare', 'Rare', '#4d9bff', 28, 2, 15),
+  ('epique', 'Épique', '#b072ff', 10, 3, 40),
+  ('legendaire', 'Légendaire', '#f5c518', 3, 4, 120),
+  ('mythique', 'Mythique', '#ff3d6a', 0.5, 5, 400);
 
 -- Cartes d'exemple : quelques versions des premiers personnages (titres fictifs).
 insert into public.cards (character_id, title, rarity_id)

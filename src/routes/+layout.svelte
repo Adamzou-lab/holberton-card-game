@@ -1,4 +1,5 @@
 <script>
+	import { formatCoins } from '#lib/coins.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
@@ -77,6 +78,12 @@
 			{/if}
 		</nav>
 		<div class="me">
+			<a
+				class="coins mono"
+				href="/collection"
+				title="Hippo Coins : recycle tes doublons pour en gagner"
+				>{formatCoins(game.profile.hippo_coins)}</a
+			>
 			<button class="chip" onclick={toggleSound} aria-pressed={!muted}>
 				{muted ? 'son off' : 'son on'}
 			</button>
@@ -321,6 +328,17 @@
 		margin: 0 auto;
 	}
 
+	.coins {
+		padding: 5px 11px;
+		border-radius: var(--r-pill);
+		border: 1px solid rgb(245 197 24 / 40%);
+		background: var(--gold-soft);
+		color: var(--gold);
+		font-size: 0.72rem;
+		font-weight: 700;
+		text-decoration: none;
+		white-space: nowrap;
+	}
 	.boot {
 		display: grid;
 		place-items: center;

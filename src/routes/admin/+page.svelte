@@ -26,7 +26,12 @@
 	/** @typedef {import('#lib/admin-api.js').CharacterRow & { id: string }} Character */
 	/** @typedef {import('#lib/admin-api.js').CategoryRow} CategoryRow */
 	/** @typedef {import('#lib/admin-api.js').BoosterRow} BoosterRow */
-	/** @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} RarityRow */
+	/**
+	 * @typedef {{
+	 *   id: string, name: string, color: string, drop_weight: number, recycle_value: number,
+	 *   sort_order: number
+	 * }} RarityRow
+	 */
 
 	let tab = $state(
 		/** @type {'characters' | 'boosters' | 'rarities' | 'settings'} */ ('characters')
@@ -49,7 +54,8 @@
 		cooldown_hours: 5,
 		max_trade_items: 10,
 		stat_labels: ['POW', 'AURA'],
-		pity_threshold: 100
+		pity_threshold: 100,
+		booster_price: 100
 	});
 
 	let search = $state('');
@@ -69,7 +75,7 @@
 	let importing = $state(
 		/** @type {{ done: number, total: number, errors: string[] } | null} */ (null)
 	);
-	let newRarity = $state({ name: '', color: '#4d9bff', drop_weight: 10 });
+	let newRarity = $state({ name: '', color: '#4d9bff', drop_weight: 10, recycle_value: 10 });
 	let newCategory = $state('');
 	let newBooster = $state({ name: '', color: '#1e9e57' });
 
@@ -93,7 +99,8 @@
 				cooldown_hours: intervalToHours(data.settings.booster_cooldown),
 				max_trade_items: data.settings.max_trade_items,
 				stat_labels: [...data.settings.stat_labels],
-				pity_threshold: data.settings.pity_threshold
+				pity_threshold: data.settings.pity_threshold,
+				booster_price: data.settings.booster_price
 			};
 			await refreshUrls(data.cards);
 		} catch (e) {
@@ -466,7 +473,12 @@
 		error = '';
 		try {
 			await saveRarities(
-				rarityRows.map((r, i) => ({ ...r, drop_weight: Number(r.drop_weight), sort_order: i + 1 }))
+				rarityRows.map((r, i) => ({
+					...r,
+					drop_weight: Number(r.drop_weight),
+					recycle_value: Number(r.recycle_value),
+					sort_order: i + 1
+				}))
 			);
 			notice = 'Raretés enregistrées.';
 		} catch (e) {
@@ -486,11 +498,12 @@
 				name: newRarity.name.trim(),
 				color: newRarity.color,
 				drop_weight: Number(newRarity.drop_weight),
+				recycle_value: Number(newRarity.recycle_value),
 				sort_order: rarityRows.length + 1
 			}
 		];
 		await persistRarities();
-		newRarity = { name: '', color: '#4d9bff', drop_weight: 10 };
+		newRarity = { name: '', color: '#4d9bff', drop_weight: 10, recycle_value: 10 };
 	}
 
 	/** @param {RarityRow} r */
@@ -876,13 +889,14 @@
 			<p class="muted">
 				Le poids fixe la fréquence : une rareté de poids 60 sort 30 fois plus souvent qu'une rareté
 				de poids 2. Seules les raretés qui ont au moins une carte en jeu peuvent sortir. Ordre : de
-				la plus commune à la plus rare (les effets de carte suivent cet ordre).
+				la plus commune à la plus rare (les effets de carte suivent cet ordre). La valeur de
+				recyclage est le nombre d'Hippo Coins rapportés par un doublon recyclé.
 			</p>
 			<div class="table">
 				<div class="row th mono">
 					<span>Ordre</span><span>Nom</span><span>Couleur</span><span>Poids</span><span
-						>Chance / carte</span
-					><span>Cartes</span><span></span>
+						>Recyclage (HC)</span
+					><span>Chance / carte</span><span>Cartes</span><span></span>
 				</div>
 				{#each rarityRows as r, i (r.id)}
 					<div class="row">
@@ -909,6 +923,14 @@
 							step="0.1"
 							bind:value={r.drop_weight}
 							aria-label="Poids"
+						/>
+						<input
+							class="field num"
+							type="number"
+							min="0"
+							step="1"
+							bind:value={r.recycle_value}
+							aria-label="Hippo Coins par doublon"
 						/>
 						<span class="mono chance" style:color={r.color}>
 							{chances.get(r.id) == null
@@ -941,6 +963,14 @@
 						step="0.1"
 						bind:value={newRarity.drop_weight}
 						aria-label="Poids"
+					/>
+					<input
+						class="field num"
+						type="number"
+						min="0"
+						step="1"
+						bind:value={newRarity.recycle_value}
+						aria-label="Hippo Coins par doublon"
 					/>
 					<button class="btn ghost" onclick={addRarity}>Ajouter</button>
 				</div>
@@ -989,6 +1019,16 @@
 						min="0"
 						max="1000"
 						bind:value={form.pity_threshold}
+					/>
+				</label>
+				<label>
+					<span>Prix d'un booster (Hippo Coins)</span>
+					<input
+						class="field num"
+						type="number"
+						min="1"
+						max="100000"
+						bind:value={form.booster_price}
 					/>
 				</label>
 				<button class="btn" onclick={persistSettings}>Enregistrer les réglages</button>
@@ -1613,7 +1653,7 @@
 	}
 	.row {
 		display: grid;
-		grid-template-columns: 70px minmax(140px, 1fr) 54px 100px 150px 80px 80px;
+		grid-template-columns: 70px minmax(140px, 1fr) 54px 100px 90px 150px 80px 80px;
 		align-items: center;
 		gap: 10px;
 	}

@@ -3,12 +3,15 @@
 	import Card from '#lib/components/Card.svelte';
 	import OwnersDialog from '#lib/components/OwnersDialog.svelte';
 	import { groupByCharacter, metFirst } from '#lib/characters.js';
+	import { formatCoins } from '#lib/coins.js';
 	import { countByCard } from '#lib/format.js';
 	import {
 		boosterOf,
 		categoryOf,
 		game,
 		rarityOf,
+		recycleDuplicates,
+		recyclePreview,
 		withImageUrls,
 		isCardVisible
 	} from '#lib/game.svelte.js';
@@ -27,6 +30,10 @@
 	let selected = $state(null);
 	/** Carte manquante dont on cherche les propriétaires. */
 	let whoHas = $state(/** @type {any} */ (null));
+	let busy = $state(false);
+	let recycleMsg = $state(
+		/** @type {{ kind: 'ok' | 'error' | 'muted', text: string } | null} */ (null)
+	);
 
 	async function load(/** @type {string} */ uid) {
 		const [cardsRes, charactersRes, mineRes] = await Promise.all([
@@ -98,6 +105,46 @@
 			.filter((g) => g.cards.length)
 	);
 
+	/**
+	 * Recycle les doublons (tous, ou ceux d'une carte) après confirmation, puis recharge la collection.
+	 * @param {string | null} [cardId]
+	 */
+	async function recycle(cardId = null) {
+		const uid = game.session?.user.id;
+		if (!uid || busy) return;
+		busy = true;
+		recycleMsg = null;
+		let cancelled = false;
+		try {
+			const preview = await recyclePreview(cardId);
+			if (preview.copies === 0) {
+				recycleMsg = { kind: 'muted', text: 'Aucun doublon à recycler.' };
+			} else if (
+				confirm(
+					`Recycler ${preview.copies} doublon(s) pour ${formatCoins(preview.coins)} ? Tu gardes un exemplaire de chaque carte.`
+				)
+			) {
+				const done = await recycleDuplicates(cardId);
+				await load(uid);
+				recycleMsg = {
+					kind: 'ok',
+					text: `+${formatCoins(done.coins)} : ${done.copies} doublon(s) recyclé(s).`
+				};
+			} else {
+				cancelled = true;
+			}
+		} catch (e) {
+			recycleMsg = {
+				kind: 'error',
+				text: `Recyclage impossible : ${/** @type {Error} */ (e).message}`
+			};
+		} finally {
+			busy = false;
+			// Depuis la fenêtre d'une carte, elle se ferme une fois l'opération faite (annulation exceptée).
+			if (cardId && !cancelled) selected = null;
+		}
+	}
+
 	function onKey(/** @type {KeyboardEvent} */ e) {
 		if (e.key === 'Escape' && !whoHas) selected = null;
 	}
@@ -116,8 +163,19 @@
 			<strong>{owned}</strong> cartes sur {catalog.length}
 			<span class="bar" style:--p={catalog.length ? owned / catalog.length : 0}></span>
 			<span class="mono met">{metCharacters.length} / {groups.length} personnages rencontrés</span>
+			<span class="mono coins">{formatCoins(game.profile?.hippo_coins)}</span>
 		</p>
 	{/if}
+	<div class="recycle">
+		<button class="btn ghost" onclick={() => recycle()} disabled={busy}>
+			Recycler mes doublons
+		</button>
+		{#if recycleMsg}
+			<div class={recycleMsg.kind} role={recycleMsg.kind === 'error' ? 'alert' : 'status'}>
+				{recycleMsg.text}
+			</div>
+		{/if}
+	</div>
 	<div class="filters" role="group" aria-label="Filtrer la collection">
 		<button class:on={filter === 'all'} onclick={() => (filter = 'all')}>Toutes</button>
 		<button class:on={filter === 'owned'} onclick={() => (filter = 'owned')}>Obtenues</button>
@@ -247,6 +305,11 @@
 				{#if selected.subtitle}<p class="muted">{selected.subtitle}</p>{/if}
 				{#if selected.description}<p>{selected.description}</p>{/if}
 				<p class="muted">Exemplaires possédés : {counts.get(selected.id) ?? 0}</p>
+				{#if (counts.get(selected.id) ?? 0) > 1}
+					<button class="btn ghost" onclick={() => recycle(selected.id)} disabled={busy}>
+						Recycler les doublons de cette carte
+					</button>
+				{/if}
 				<a class="link" href="/personnage/{selected.character_id}">Voir toutes ses cartes</a>
 				<button class="btn ghost" onclick={() => (selected = null)}>Fermer</button>
 			</div>
@@ -274,7 +337,8 @@
 	.head strong {
 		color: var(--fg);
 	}
-	.met {
+	.met,
+	.coins {
 		font-size: 0.78rem;
 	}
 	.bar {
@@ -288,6 +352,15 @@
 			var(--panel) 0
 		);
 		border: 1px solid var(--line);
+	}
+	.recycle {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 12px;
+	}
+	.recycle > div {
+		font-size: 0.88rem;
 	}
 	.filters {
 		display: flex;
@@ -480,6 +553,9 @@
 	}
 	.muted {
 		color: var(--muted);
+	}
+	.ok {
+		color: #9fe0b4;
 	}
 	.error {
 		color: #ff8fa3;
