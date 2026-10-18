@@ -27,6 +27,20 @@ select ch.id, v.title, v.rarity_id
   ) as v (character_name, title, rarity_id)
   join public.characters ch on ch.name = v.character_name;
 
+-- Quelques cartes d'exemple pour les autres boosters.
+insert into public.cards (character_id, booster_id, title, rarity_id)
+select ch.id, v.booster_id, v.title, v.rarity_id
+  from (values
+    ('Adam', 'randonnee', 'Exemple randonnée', 'commune'),
+    ('Erwan', 'randonnee', 'Exemple randonnée', 'rare'),
+    ('Jonathan', 'randonnee', 'Exemple randonnée', 'epique'),
+    ('Kevin', 'five', 'Exemple Five', 'commune'),
+    ('David', 'five', 'Exemple Five', 'rare'),
+    ('Yo', 'mystere', 'Exemple mystère', 'rare'),
+    ('Panaki', 'mystere', 'Exemple mystère', 'mythique')
+  ) as v (character_name, booster_id, title, rarity_id)
+  join public.characters ch on ch.name = v.character_name;
+
 -- Comptes de test locaux (connexion par mot de passe, formulaire visible seulement en développement).
 -- Mot de passe commun des comptes de test : wdulmdI-uh5nTJdB
 do $$

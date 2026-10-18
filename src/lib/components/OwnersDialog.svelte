@@ -7,8 +7,11 @@
 	import { loadFriendships, sendFriendRequest } from '#lib/friends.js';
 
 	/** Joueurs qui possèdent une carte, pour leur proposer un échange ou les ajouter en ami. */
-	/** @type {{ card: { id: string, name: string, rarity_id: string }, onclose: () => void }} */
-	let { card, onclose } = $props();
+	/**
+	 * mystery : personnage jamais rencontré par le joueur, son nom reste caché.
+	 * @type {{ card: { id: string, name: string, rarity_id: string }, mystery?: boolean, onclose: () => void }}
+	 */
+	let { card, mystery = false, onclose } = $props();
 
 	let owners = $state(/** @type {any[] | null} */ (null));
 	let friendships = $state(/** @type {import('#lib/friend-logic.js').Friendship[]} */ ([]));
@@ -57,7 +60,7 @@
 	>
 		<p class="mono owners-kicker" style:color={rarityOf(card.rarity_id)?.color}>
 			Carte {rarityOf(card.rarity_id)?.name ?? ''}
-			{deName(card.name)} manquante
+			{mystery ? "d'un personnage mystère" : deName(card.name)} manquante
 		</p>
 		<h2>Qui la possède ?</h2>
 		{#if owners === null}

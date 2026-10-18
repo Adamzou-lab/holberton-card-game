@@ -1,7 +1,8 @@
 // Logique des échanges sans effet de bord (testée dans trade-logic.spec.js).
 
 /**
- * @typedef {{ id: string, name: string, title?: string | null, subtitle?: string | null, rarity_id: string,
+ * @typedef {{ id: string, name: string, title?: string | null, subtitle?: string | null,
+ *   booster_id?: string, rarity_id: string,
  *   image_path?: string | null, stat_1?: number | null, stat_2?: number | null }} CardInfo
  * @typedef {{ id: string, owner_id?: string, card_id: string, cards: CardInfo }} OwnedCopy
  * @typedef {{ card: CardInfo, copies: string[] }} CardGroup

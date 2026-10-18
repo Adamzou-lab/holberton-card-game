@@ -1,16 +1,12 @@
 <script>
-	import { useServerClock } from '#lib/clock.svelte.js';
-	import { formatCountdown } from '#lib/format.js';
+	import HomeDashboard from '#lib/components/HomeDashboard.svelte';
 	import { game, signInDev, signInWithDiscord } from '#lib/game.svelte.js';
 
 	const dev = import.meta.env.DEV;
-	const clock = useServerClock();
 
 	let email = $state('joueur.a@test.local');
 	let password = $state('');
 	let error = $state('');
-
-	const remaining = $derived(game.nextBoosterAt - clock.now);
 
 	async function discord() {
 		error = '';
@@ -56,26 +52,11 @@
 		{/if}
 	</section>
 {:else}
-	<section class="home">
-		<h1>Salut {game.profile?.username}</h1>
-		<div class="status">
-			{#if remaining > 0}
-				<p class="label mono">Prochain booster</p>
-				<p class="timer mono">{formatCountdown(remaining)}</p>
-				<a class="btn ghost" href="/booster">Voir le booster</a>
-			{:else}
-				<p class="label mono">Booster disponible</p>
-				<p class="timer mono ready">prêt</p>
-				<a class="btn" href="/booster">Ouvrir un booster</a>
-			{/if}
-		</div>
-		<a class="link" href="/collection">Voir ma collection</a>
-	</section>
+	<HomeDashboard />
 {/if}
 
 <style>
-	.hero,
-	.home {
+	.hero {
 		display: grid;
 		justify-items: center;
 		text-align: center;
@@ -144,36 +125,5 @@
 		background: var(--panel);
 		color: var(--fg);
 		font: inherit;
-	}
-	.status {
-		display: grid;
-		justify-items: center;
-		gap: 14px;
-		padding: 24px 32px;
-		border-radius: 16px;
-		background: var(--panel);
-		border: 1px solid var(--line2);
-		border-radius: var(--r-xl);
-		min-width: min(320px, 100%);
-	}
-	.label {
-		font-size: 0.72rem;
-		text-transform: uppercase;
-		letter-spacing: 0.1em;
-		color: var(--mut);
-	}
-	.timer {
-		font-size: 1.8rem;
-		font-weight: 700;
-		color: var(--fg);
-	}
-	.timer.ready {
-		color: var(--gold);
-	}
-	.btn {
-		text-decoration: none;
-	}
-	.link {
-		color: var(--muted);
 	}
 </style>

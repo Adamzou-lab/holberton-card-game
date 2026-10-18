@@ -1,3 +1,4 @@
+import { intervalToHours } from './admin.js';
 import { supabase } from './supabase.js';
 
 /**
@@ -5,16 +6,23 @@ import { supabase } from './supabase.js';
  * @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} Rarity
  * @typedef {{ id: string, name: string, sort_order: number }} Category
  * @typedef {{
+ *   id: string, name: string, color: string, tagline: string | null, is_secret: boolean,
+ *   is_active: boolean, sort_order: number, available: boolean, card_count: number | null,
+ *   rarity_ids: string[] | null
+ * }} Booster
+ * @typedef {{
  *   ready: boolean,
  *   session: import('@supabase/supabase-js').Session | null,
  *   profile: Profile | null,
  *   rarities: Rarity[],
  *   categories: Category[],
+ *   boosters: Booster[],
  *   statLabels: string[],
  *   maxTradeItems: number,
  *   pendingTrades: number,
  *   pendingFriends: number,
  *   boosterSize: number,
+ *   boosterCooldownMs: number,
  *   nextBoosterAt: number,
  *   pityLeft: number | null,
  *   clockOffset: number
@@ -30,6 +38,8 @@ export const game = $state({
 	rarities: [],
 	/** Catégories de personnages (étudiant, staff, invité). */
 	categories: [],
+	/** Boosters à thème (Holberton, Randonnée, Five, Mystère). */
+	boosters: [],
 	statLabels: ['POW', 'AURA'],
 	maxTradeItems: 10,
 	/** Offres d'échange reçues en attente (pastille de la barre). */
@@ -37,6 +47,8 @@ export const game = $state({
 	/** Demandes d'ami reçues en attente. */
 	pendingFriends: 0,
 	boosterSize: 3,
+	/** Délai entre deux boosters, en ms. */
+	boosterCooldownMs: 5 * 3600 * 1000,
 	nextBoosterAt: 0,
 	/** Boosters restants avant la garantie de la rareté la plus haute (null : désactivée). */
 	pityLeft: null,
@@ -73,17 +85,22 @@ async function refresh() {
 	game.ready = true;
 }
 
-/** Raretés, catégories et noms des stats, à recharger après une modification dans l'administration. */
+/** Raretés, catégories, boosters et noms des stats, à recharger après une modification dans l'administration. */
 export async function refreshCatalog() {
-	const [rarities, categories, settings] = await Promise.all([
+	const [rarities, categories, boosters, settings] = await Promise.all([
 		supabase.from('rarities').select('*').order('sort_order'),
 		supabase.from('character_categories').select('*').order('sort_order'),
-		supabase.from('game_settings').select('stat_labels, max_trade_items').single()
+		supabase.rpc('booster_list'),
+		supabase.from('game_settings').select('stat_labels, max_trade_items, booster_cooldown').single()
 	]);
 	game.rarities = rarities.data ?? [];
 	game.categories = categories.data ?? [];
+	game.boosters = boosters.data ?? [];
 	if (settings.data?.stat_labels) game.statLabels = settings.data.stat_labels;
 	if (settings.data?.max_trade_items) game.maxTradeItems = settings.data.max_trade_items;
+	if (settings.data?.booster_cooldown != null) {
+		game.boosterCooldownMs = intervalToHours(settings.data.booster_cooldown) * 3600 * 1000;
+	}
 }
 
 export async function refreshPendingTrades() {
@@ -155,18 +172,39 @@ export function signOut() {
 
 /**
  * @typedef {{
- *   user_card_id: string, card_id: string, character_id: string, name: string, title: string | null,
+ *   user_card_id: string, card_id: string, character_id: string, booster_id: string,
+ *   name: string, title: string | null,
  *   subtitle: string | null, rarity_id: string, image_path: string | null,
  *   stat_1: number | null, stat_2: number | null, is_new: boolean, is_new_character: boolean
  * }} DrawnCard
  */
 
-/** @returns {Promise<DrawnCard[]>} */
-export async function openBooster() {
-	const { data, error } = await supabase.rpc('open_booster');
+/**
+ * @param {string} boosterId
+ * @returns {Promise<DrawnCard[]>}
+ */
+export async function openBooster(boosterId) {
+	const { data, error } = await supabase.rpc('open_booster', { p_booster: boosterId });
 	await refreshBoosterStatus();
 	if (error) throw error;
 	return data;
+}
+
+/** @param {string | null | undefined} id */
+export function boosterOf(id) {
+	return game.boosters.find((b) => b.id === id);
+}
+
+/**
+ * Une carte est visible du joueur s'il la possède, ou si elle est en jeu dans un booster connu et
+ * non secret. Si la liste des boosters manque, on cache plutôt que de dévoiler le Mystère.
+ * @param {{ is_active: boolean, booster_id?: string | null }} card
+ * @param {boolean} owned
+ */
+export function isCardVisible(card, owned) {
+	if (owned) return true;
+	const booster = boosterOf(card.booster_id);
+	return card.is_active && !!booster && !booster.is_secret;
 }
 
 /** @param {string} id */

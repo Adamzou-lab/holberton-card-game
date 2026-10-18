@@ -4,12 +4,17 @@ import { refreshCatalog } from './game.svelte.js';
 
 /**
  * @typedef {{
- *   id?: string, character_id: string, name: string, title: string | null, subtitle: string | null,
+ *   id?: string, character_id: string, booster_id: string, name: string, title: string | null,
+ *   subtitle: string | null,
  *   description: string | null, rarity_id: string, image_path: string | null, is_active: boolean,
  *   stat_1: number | null, stat_2: number | null
  * }} CardRow
  * @typedef {{ id?: string, name: string, category_id: string, promo: string | null }} CharacterRow
  * @typedef {{ id: string, name: string, sort_order: number }} CategoryRow
+ * @typedef {{
+ *   id: string, name: string, color: string, tagline: string | null, is_secret: boolean,
+ *   is_active: boolean, sort_order: number
+ * }} BoosterRow
  */
 
 const BUCKET = 'card-images';
@@ -26,19 +31,22 @@ function check(res) {
 
 /** Tout ce dont la page d'administration a besoin. Les règles RLS réservent les brouillons à l'admin. */
 export async function loadAdminData() {
-	const [cards, characters, categories, owned, rarities, settings] = await Promise.all([
+	const [cards, characters, categories, boosters, owned, rarities, settings] = await Promise.all([
 		supabase.from('cards').select('*').order('created_at', { ascending: false }),
 		supabase.from('characters').select('id, name, category_id, promo').order('name'),
 		supabase.from('character_categories').select('*').order('sort_order'),
+		supabase.from('boosters').select('*').order('sort_order'),
 		supabase.from('user_cards').select('card_id'),
 		supabase.from('rarities').select('*').order('sort_order'),
 		supabase.from('game_settings').select('*').single()
 	]);
-	for (const res of [cards, characters, categories, owned, rarities, settings]) check(res);
+	for (const res of [cards, characters, categories, boosters, owned, rarities, settings])
+		check(res);
 	return {
 		cards: /** @type {(CardRow & { id: string })[]} */ (cards.data ?? []),
 		characters: /** @type {(CharacterRow & { id: string })[]} */ (characters.data ?? []),
 		categories: /** @type {CategoryRow[]} */ (categories.data ?? []),
+		boosters: /** @type {BoosterRow[]} */ (boosters.data ?? []),
 		copies: countByCard(owned.data ?? []),
 		rarities: rarities.data ?? [],
 		settings: settings.data
@@ -96,6 +104,18 @@ export async function saveCategories(categories) {
 	await refreshCatalog();
 }
 
+/** @param {BoosterRow[]} boosters */
+export async function saveBoosters(boosters) {
+	check(await supabase.from('boosters').upsert(boosters));
+	await refreshCatalog();
+}
+
+/** @param {string} id */
+export async function deleteBooster(id) {
+	check(await supabase.from('boosters').delete().eq('id', id));
+	await refreshCatalog();
+}
+
 /**
  * Crée ou met à jour une carte. Si une nouvelle photo est fournie, elle remplace l'ancienne.
  * Le nom et la ligne du bas sont recopiés du personnage par la base.
@@ -107,6 +127,7 @@ export async function saveCard(card, photo) {
 	const image_path = photo ? await uploadPhoto(photo) : oldPath;
 	const row = {
 		character_id: card.character_id,
+		booster_id: card.booster_id,
 		title: card.title?.trim() || null,
 		description: card.description?.trim() || null,
 		rarity_id: card.rarity_id,
@@ -120,7 +141,7 @@ export async function saveCard(card, photo) {
 			? await supabase.from('cards').update(row).eq('id', card.id).select().single()
 			: await supabase.from('cards').insert(row).select().single();
 		if (res.error?.code === '23505') {
-			throw new Error('Ce personnage a déjà une carte de cette rareté.');
+			throw new Error('Ce personnage a déjà une carte de cette rareté dans ce booster.');
 		}
 		check(res);
 		if (photo && oldPath && oldPath !== image_path) await removePhoto(oldPath);

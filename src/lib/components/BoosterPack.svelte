@@ -1,16 +1,24 @@
 <script>
 	/**
-	 * Booster en satin rouge, dessiné en CSS. On l'ouvre en faisant glisser le doigt ou la souris
+	 * Booster en satin de la couleur du booster, dessiné en CSS. On l'ouvre en faisant glisser le doigt ou la souris
 	 * le long de la ligne de déchirure ; la page peut aussi déclencher l'ouverture.
 	 * @type {{
 	 *   phase: 'ready' | 'charging' | 'torn',
 	 *   disabled?: boolean,
 	 *   count?: number,
 	 *   name?: string,
+	 *   color?: string,
 	 *   ontear: () => void
 	 * }}
 	 */
-	let { phase, disabled = false, count = 5, name = 'Saison 1', ontear } = $props();
+	let {
+		phase,
+		disabled = false,
+		count = 5,
+		name = 'Holberton',
+		color = '#e1003c',
+		ontear
+	} = $props();
 
 	let progress = $state(0);
 	let startX = 0;
@@ -20,17 +28,17 @@
 	// Particules fixes (pas d'aléatoire : même rendu à chaque affichage).
 	const particles = [
 		{ x: -14, y: 18, s: 7, d: 0, t: 7, k: 'px', c: '#f5c518', front: false },
-		{ x: 108, y: 12, s: 6, d: 1.4, t: 8, k: 'px', c: '#ff3d6a', front: true },
+		{ x: 108, y: 12, s: 6, d: 1.4, t: 8, k: 'px', c: 'var(--pk)', front: true },
 		{ x: 104, y: 46, s: 0, d: 2.2, t: 9, k: '</>', c: '#f5c518', front: false },
 		{ x: -18, y: 58, s: 0, d: 0.6, t: 8.5, k: '{ }', c: '#ffffff', front: true },
 		{ x: 96, y: 82, s: 8, d: 3.1, t: 7.5, k: 'px', c: '#f5c518', front: true },
 		{ x: -8, y: 88, s: 5, d: 4, t: 9.5, k: 'px', c: '#ffffff', front: false },
-		{ x: 18, y: -6, s: 5, d: 2.6, t: 8, k: 'px', c: '#ff3d6a', front: false },
+		{ x: 18, y: -6, s: 5, d: 2.6, t: 8, k: 'px', c: 'var(--pk)', front: false },
 		{ x: 78, y: -4, s: 0, d: 5, t: 10, k: ';', c: '#ffffff', front: false },
 		{ x: 112, y: 66, s: 4, d: 0.3, t: 6.5, k: 'px', c: '#ffffff', front: false },
-		{ x: -20, y: 36, s: 4, d: 3.7, t: 7, k: 'px', c: '#ff3d6a', front: false },
+		{ x: -20, y: 36, s: 4, d: 3.7, t: 7, k: 'px', c: 'var(--pk)', front: false },
 		{ x: 60, y: 104, s: 6, d: 1.9, t: 8.5, k: 'px', c: '#f5c518', front: true },
-		{ x: 30, y: 100, s: 0, d: 4.6, t: 9, k: '</>', c: '#ff8fa3', front: false }
+		{ x: 30, y: 100, s: 0, d: 4.6, t: 9, k: '</>', c: 'var(--pk)', front: false }
 	];
 
 	// Bord déchiré en dents de scie, pour la languette qui s'envole.
@@ -72,6 +80,7 @@
 	class:torn={phase === 'torn'}
 	class:disabled
 	style:--p={progress}
+	style:--pk={color}
 >
 	{#each particles as p, i (i)}
 		<span
@@ -160,7 +169,7 @@
 		animation: tremble 0.07s linear infinite;
 	}
 
-	/* Satin rouge : reflets larges et doux, trame fine de tissu */
+	/* Satin de la couleur du booster : reflets larges et doux, trame fine de tissu */
 	.cap,
 	.body {
 		position: absolute;
@@ -170,8 +179,15 @@
 			repeating-linear-gradient(45deg, rgb(255 255 255 / 3%) 0 1px, transparent 1px 3px),
 			linear-gradient(100deg, transparent 18%, rgb(255 255 255 / 16%) 32%, transparent 46%),
 			linear-gradient(80deg, transparent 55%, rgb(255 255 255 / 9%) 68%, transparent 80%),
-			linear-gradient(165deg, #ff5a7c 0%, #e1003c 34%, #b0002f 66%, #6d0020 100%);
-		box-shadow: inset 0 0 40px rgb(60 0 15 / 45%);
+			linear-gradient(
+				165deg,
+				color-mix(in srgb, var(--pk) 62%, #fff) 0%,
+				var(--pk) 34%,
+				color-mix(in srgb, var(--pk) 78%, #000) 66%,
+				color-mix(in srgb, var(--pk) 48%, #000) 100%
+			);
+		box-shadow: inset 0 0 40px
+			color-mix(in srgb, color-mix(in srgb, var(--pk) 30%, #000) 45%, transparent);
 	}
 	.cap {
 		top: 0;
@@ -216,7 +232,7 @@
 		height: 16px;
 		border-radius: 5px;
 		background: rgb(255 238 214 / 92%);
-		color: #b0002f;
+		color: color-mix(in srgb, var(--pk) 78%, #000);
 	}
 	.brand-mark .seahorse {
 		height: 12px;
@@ -264,7 +280,7 @@
 		border-radius: 0 0 14px 14px;
 	}
 
-	/* Médaillon : disque sombre, anneau or et rouge, hippocampe doré */
+	/* Médaillon : disque sombre, anneau or et teinte du booster, hippocampe doré */
 	.medallion {
 		position: relative;
 		align-self: center;
@@ -276,9 +292,9 @@
 		background: radial-gradient(circle at 40% 35%, #2a2733, #15141a 70%);
 		box-shadow:
 			0 0 0 3px #f5c518,
-			0 0 0 6px #840124,
+			0 0 0 6px color-mix(in srgb, var(--pk) 58%, #000),
 			0 0 0 7px rgb(245 197 24 / 55%),
-			0 12px 26px rgb(40 0 10 / 55%),
+			0 12px 26px color-mix(in srgb, color-mix(in srgb, var(--pk) 30%, #000) 55%, transparent),
 			inset 0 0 18px rgb(0 0 0 / 60%);
 	}
 	.ring {
@@ -303,7 +319,8 @@
 		font-size: 1.45rem;
 		letter-spacing: -0.01em;
 		color: #fff4e6;
-		text-shadow: 0 2px 10px rgb(60 0 15 / 60%);
+		text-shadow: 0 2px 10px
+			color-mix(in srgb, color-mix(in srgb, var(--pk) 30%, #000) 60%, transparent);
 	}
 	.subtitle {
 		padding: 3px 10px;
@@ -410,7 +427,7 @@
 		box-shadow:
 			0 0 0 2px rgb(255 236 180 / 90%),
 			0 0 30px 8px rgb(245 197 24 / 65%),
-			0 0 80px 20px rgb(255 61 106 / 35%);
+			0 0 80px 20px color-mix(in srgb, var(--pk) 35%, transparent);
 		transition: opacity 0.9s ease-in;
 	}
 	.charging .rim {

@@ -3,7 +3,15 @@
 	import Card from '#lib/components/Card.svelte';
 	import OwnersDialog from '#lib/components/OwnersDialog.svelte';
 	import { countByCard } from '#lib/format.js';
-	import { categoryOf, game, rarityLevel, rarityOf, withImageUrls } from '#lib/game.svelte.js';
+	import {
+		boosterOf,
+		categoryOf,
+		game,
+		rarityLevel,
+		rarityOf,
+		withImageUrls,
+		isCardVisible
+	} from '#lib/game.svelte.js';
 	import { supabase } from '#lib/supabase.js';
 
 	const id = $derived(page.params.id ?? '');
@@ -19,6 +27,12 @@
 	let error = $state('');
 	let whoHas = $state(/** @type {any} */ (null));
 
+	/** Rang du booster dans l'ordre de game.boosters (les boosters inconnus vont à la fin). @param {any} card */
+	function boosterRank(card) {
+		const i = game.boosters.findIndex((b) => b.id === card.booster_id);
+		return i < 0 ? game.boosters.length : i;
+	}
+
 	/** @param {string} characterId @param {string} uid */
 	async function load(characterId, uid) {
 		loading = true;
@@ -32,7 +46,7 @@
 			supabase
 				.from('cards')
 				.select(
-					'id, character_id, name, title, subtitle, description, rarity_id, image_path, is_active, stat_1, stat_2'
+					'id, character_id, booster_id, name, title, subtitle, description, rarity_id, image_path, is_active, stat_1, stat_2'
 				)
 				.eq('character_id', characterId)
 		]);
@@ -47,10 +61,14 @@
 			? await supabase.from('user_cards').select('card_id').eq('owner_id', uid).in('card_id', ids)
 			: { data: [] };
 		counts = countByCard(mine.data ?? []);
-		// Une carte retirée du jeu reste visible pour ceux qui la possèdent.
+		// Une carte retirée du jeu reste visible pour ceux qui la possèdent. Les cartes d'un booster
+		// secret restent cachées tant qu'on ne les a pas, même si la base les renvoie.
 		const visible = cardsRes.data
-			.filter((c) => c.is_active || counts.has(c.id))
-			.sort((a, b) => rarityLevel(a.rarity_id) - rarityLevel(b.rarity_id));
+			.filter((c) => isCardVisible(c, counts.has(c.id)))
+			.sort(
+				(a, b) =>
+					boosterRank(a) - boosterRank(b) || rarityLevel(a.rarity_id) - rarityLevel(b.rarity_id)
+			);
 		versions = await withImageUrls(visible);
 		loading = false;
 	}
@@ -60,10 +78,13 @@
 	});
 
 	const have = $derived(versions.filter((v) => counts.has(v.id)).length);
+	/** Fiche verrouillée tant que le joueur n'a aucune carte de ce personnage. */
+	const known = $derived(have > 0);
+	const shownName = $derived(known ? character?.name : 'Personnage mystère');
 </script>
 
 <svelte:head>
-	<title>{character?.name ?? 'Personnage'} | Holberton's Card Game</title>
+	<title>{loading ? 'Personnage' : shownName} | Holberton's Card Game</title>
 </svelte:head>
 
 <a class="back mono" href="/collection">Collection</a>
@@ -79,12 +100,19 @@
 	</section>
 {:else}
 	<header class="head">
-		<p class="mono kicker">
-			{categoryOf(character.category_id)?.name ?? ''}{character.promo
-				? ` · ${character.promo}`
-				: ''}
-		</p>
-		<h1>{character.name}</h1>
+		{#if known}
+			<p class="mono kicker">
+				{categoryOf(character.category_id)?.name ?? ''}{character.promo
+					? ` · ${character.promo}`
+					: ''}
+			</p>
+		{:else}
+			<p class="mono kicker locked">Fiche verrouillée</p>
+		{/if}
+		<h1 class:mystery={!known}>{shownName}</h1>
+		{#if !known}
+			<p class="muted">Obtiens une de ses cartes dans un booster pour débloquer sa fiche.</p>
+		{/if}
 		<p class="progress">
 			<span class="dots">
 				{#each versions as v (v.id)}
@@ -98,6 +126,7 @@
 	<div class="gallery">
 		{#each versions as card (card.id)}
 			{@const rarity = rarityOf(card.rarity_id)}
+			{@const booster = boosterOf(card.booster_id)}
 			<article class="version" style:--rc={rarity?.color}>
 				<div class="visual">
 					{#if counts.has(card.id)}
@@ -110,7 +139,10 @@
 						</div>
 					{/if}
 				</div>
-				<p class="mono rarity">{rarity?.name}</p>
+				<p class="mono rarity">
+					{rarity?.name}{#if booster}
+						· {booster.name}{/if}
+				</p>
 				{#if counts.has(card.id)}
 					{#if card.title}<h2>{card.title}</h2>{/if}
 					{#if card.description}<p class="desc">{card.description}</p>{/if}
@@ -124,7 +156,7 @@
 {/if}
 
 {#if whoHas}
-	<OwnersDialog card={whoHas} onclose={() => (whoHas = null)} />
+	<OwnersDialog card={whoHas} mystery={!known} onclose={() => (whoHas = null)} />
 {/if}
 
 <style>
@@ -198,6 +230,12 @@
 	.visual {
 		position: relative;
 		margin-bottom: 8px;
+	}
+	.locked {
+		color: var(--mut);
+	}
+	h1.mystery {
+		color: var(--fg2);
 	}
 	.rarity {
 		margin: 0;
@@ -273,6 +311,7 @@
 		margin: 0;
 	}
 	.muted {
+		margin: 0;
 		color: var(--muted);
 	}
 	.error {

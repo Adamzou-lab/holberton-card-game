@@ -1,12 +1,13 @@
 <script>
 	import { Spring, prefersReducedMotion } from 'svelte/motion';
-	import { game, isTopRarity, rarityLevel, rarityOf } from '#lib/game.svelte.js';
+	import { boosterOf, game, isTopRarity, rarityLevel, rarityOf } from '#lib/game.svelte.js';
 	import { initials } from '#lib/format.js';
 
 	/**
 	 * @type {{
 	 *   card: {
 	 *     name: string, title?: string | null, subtitle?: string | null, rarity_id: string,
+	 *     booster_id?: string | null,
 	 *     image_url?: string | null,
 	 *     stat_1?: number | null, stat_2?: number | null
 	 *   },
@@ -36,6 +37,8 @@
 	const top = $derived(isTopRarity(card.rarity_id));
 	const letter = $derived((rarity?.name ?? '?').charAt(0).toUpperCase());
 	const hasStats = $derived(card.stat_1 != null || card.stat_2 != null);
+	/** Symbole de série : le booster d'où vient la carte. */
+	const set = $derived(boosterOf(card.booster_id));
 
 	function move(/** @type {PointerEvent} */ e) {
 		if (!interactive || faceDown || prefersReducedMotion.current || !el) return;
@@ -95,7 +98,14 @@
 					<span class="badge" title={rarity?.name}>{letter}</span>
 				</div>
 				<div class="foot">
-					{#if card.subtitle}<span class="sub">{card.subtitle}</span>{/if}
+					<div class="sub-row">
+						<span class="sub">{card.subtitle ?? ''}</span>
+						{#if set}
+							<span class="set" style:--sc={set.color} title="Booster {set.name}"
+								>{set.name.charAt(0)}</span
+							>
+						{/if}
+					</div>
 					{#if hasStats}
 						<div class="stats">
 							<span>{game.statLabels[0]} <b>{card.stat_1 ?? '?'}</b></span>
@@ -297,6 +307,30 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.sub-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		min-height: calc(var(--w) * 0.07);
+	}
+	.set {
+		flex: none;
+		width: calc(var(--w) * 0.07);
+		height: calc(var(--w) * 0.07);
+		display: grid;
+		place-items: center;
+		border-radius: calc(var(--w) * 0.018);
+		background: var(--sc);
+		color: #fff;
+		font-family: var(--disp, sans-serif);
+		font-weight: 800;
+		font-size: calc(var(--w) * 0.045);
+		line-height: 1;
+		box-shadow:
+			0 0 0 calc(var(--w) * 0.006) rgb(255 255 255 / 70%),
+			0 0 calc(var(--w) * 0.03) color-mix(in srgb, var(--sc) 70%, transparent);
 	}
 	.rar {
 		font-family: var(--mono, monospace);

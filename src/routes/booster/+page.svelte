@@ -1,4 +1,5 @@
 <script>
+	import { page } from '$app/state';
 	import { fade, fly, scale } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import BoosterPack from '#lib/components/BoosterPack.svelte';
@@ -6,6 +7,7 @@
 	import { useServerClock } from '#lib/clock.svelte.js';
 	import { formatCountdown, initials, sortForReveal } from '#lib/format.js';
 	import { prefersReducedMotion } from 'svelte/motion';
+	import { dropChances } from '#lib/admin.js';
 	import { markNewCharacters } from '#lib/characters.js';
 	import { game, openBooster, rarityLevel, rarityOf, withImageUrls } from '#lib/game.svelte.js';
 	import { Particles } from '#lib/particles.js';
@@ -14,8 +16,35 @@
 
 	/** @typedef {'ready' | 'charging' | 'torn' | 'reveal' | 'summary'} Phase */
 
-	const AMBIENT = '#e1003c';
 	const clock = useServerClock();
+
+	// Booster choisi : celui de l'adresse (?b=randonnee), sinon le dernier ouvert sur cet appareil.
+	const STORE = 'hcg-booster';
+	function storedBooster() {
+		try {
+			return localStorage.getItem(STORE);
+		} catch {
+			return null;
+		}
+	}
+	let selectedId = $state(page.url.searchParams.get('b') ?? storedBooster() ?? 'holberton');
+	const choices = $derived(game.boosters.filter((b) => b.is_active));
+	const selected = $derived(
+		choices.find((b) => b.id === selectedId) ?? choices.find((b) => b.available) ?? choices[0]
+	);
+	const packColor = $derived(selected?.color ?? '#e1003c');
+
+	/** @param {string} id */
+	function choose(id) {
+		if (phase !== 'ready') return;
+		selectedId = id;
+		error = '';
+		try {
+			localStorage.setItem(STORE, id);
+		} catch {
+			// Stockage indisponible : le choix ne sera simplement pas retenu.
+		}
+	}
 
 	/** @type {Phase} */
 	let phase = $state('ready');
@@ -80,29 +109,34 @@
 		};
 	});
 
-	// Chance d'obtenir la rareté la plus haute sur une carte.
-	const topOdds = $derived.by(() => {
-		const total = game.rarities.reduce((sum, r) => sum + Number(r.drop_weight), 0);
-		const top = game.rarities.at(-1);
-		if (!top || !total) return null;
-		const pct = (Number(top.drop_weight) / total) * 100;
-		return {
-			name: top.name,
-			pct: pct.toLocaleString('fr-FR', { maximumFractionDigits: pct < 10 ? 1 : 0 })
-		};
+	// Chance de chaque rareté sur une carte, pour le booster choisi (rien pour un booster secret).
+	const odds = $derived.by(() => {
+		if (!selected?.rarity_ids?.length) return [];
+		const chances = dropChances(game.rarities, new Map(selected.rarity_ids.map((id) => [id, 1])));
+		return game.rarities
+			.filter((r) => chances.get(r.id) != null)
+			.map((r) => {
+				const pct = chances.get(r.id) ?? 0;
+				return {
+					id: r.id,
+					name: r.name,
+					color: r.color,
+					pct: pct.toLocaleString('fr-FR', { maximumFractionDigits: pct < 10 ? 1 : 0 })
+				};
+			});
 	});
 
 	// Couleur d'ambiance de la scène : celle de la rareté dès qu'elle dépasse commune.
 	const ambient = $derived.by(() => {
 		if (phase === 'reveal' && current && currentLevel > 0) {
-			return rarityOf(current.rarity_id)?.color ?? AMBIENT;
+			return rarityOf(current.rarity_id)?.color ?? packColor;
 		}
 		if (phase === 'summary' && fan.length) {
 			const best = fan.find((f) => f.d === 0)?.card;
 			if (best && rarityLevel(best.rarity_id) > 0)
-				return rarityOf(best.rarity_id)?.color ?? AMBIENT;
+				return rarityOf(best.rarity_id)?.color ?? packColor;
 		}
-		return AMBIENT;
+		return packColor;
 	});
 
 	$effect(() => {
@@ -122,13 +156,13 @@
 	const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 	async function tear() {
-		if (phase !== 'ready' || locked) return;
+		if (phase !== 'ready' || locked || !selected?.available) return;
 		error = '';
 		phase = 'charging';
 		sfx.charge();
 		try {
 			// La montée en tension dure au moins 1,1 s, même si le serveur répond plus vite.
-			const [drawn] = await Promise.all([openBooster(), wait(1100)]);
+			const [drawn] = await Promise.all([openBooster(selected.id), wait(1100)]);
 			cards = await withImageUrls(markNewCharacters(sortForReveal(drawn, game.rarities)));
 		} catch (e) {
 			phase = 'ready';
@@ -147,7 +181,7 @@
 		if (particles && pack && !prefersReducedMotion.current) {
 			particles.burst(pack.left + pack.width / 2, pack.top + pack.height * 0.17, {
 				count: 46,
-				colors: ['#e1003c', '#ffffff', '#f5c518', '#ffffff'],
+				colors: [packColor, '#ffffff', '#f5c518', '#ffffff'],
 				shape: 'shard',
 				speed: [140, 520],
 				size: [3, 9],
@@ -346,7 +380,12 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="scene" style:--amb={ambient} class:push={phase === 'charging' || phase === 'torn'}>
+<div
+	class="scene"
+	style:--amb={ambient}
+	style:--oc={packColor}
+	class:push={phase === 'charging' || phase === 'torn'}
+>
 	<div class="sky" aria-hidden="true"></div>
 	<div class="watermark" aria-hidden="true"><span class="seahorse"></span></div>
 	<div class="horizon" aria-hidden="true"></div>
@@ -355,7 +394,7 @@
 		<a class="back" href="/">‹ Accueil</a>
 		<div class="bar-title">
 			<span class="bar-mark"><span class="seahorse"></span></span>
-			<span>Saison 1</span>
+			<span>{selected?.name ?? 'Holberton'}</span>
 		</div>
 		<div class="bar-right">
 			<span class="chip mono" class:ready={!locked}>
@@ -382,32 +421,71 @@
 	<main class="stage" class:shake1={shake === 1} class:shake2={shake === 2}>
 		{#if phase === 'ready' || phase === 'charging' || phase === 'torn'}
 			<section class="opening">
+				{#if choices.length > 1}
+					<div
+						class="booster-tabs"
+						class:hidden={phase !== 'ready'}
+						role="tablist"
+						aria-label="Choisis ton booster"
+					>
+						{#each choices as b (b.id)}
+							<button
+								role="tab"
+								aria-selected={b.id === selected?.id}
+								class:on={b.id === selected?.id}
+								class:soon={!b.available}
+								style:--bc={b.color}
+								disabled={phase !== 'ready'}
+								onclick={() => choose(b.id)}
+							>
+								<i></i>{b.name}
+								{#if !b.available}<small class="mono">bientôt</small>{/if}
+							</button>
+						{/each}
+					</div>
+				{/if}
 				<BoosterPack
 					{phase}
-					disabled={locked && phase === 'ready'}
+					disabled={(locked || !selected?.available) && phase === 'ready'}
 					count={game.boosterSize}
+					color={packColor}
+					name={selected?.name ?? 'Holberton'}
 					ontear={tear}
 				/>
 
 				<div class="controls" class:hidden={phase !== 'ready'}>
+					{#if selected?.tagline}<p class="tagline">{selected.tagline}</p>{/if}
 					<p class="hint mono">
-						{locked
-							? 'Reviens quand le compte à rebours est terminé'
-							: 'Glisse le doigt le long du haut pour déchirer'}
+						{!selected?.available
+							? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
+							: locked
+								? 'Reviens quand le compte à rebours est terminé'
+								: 'Glisse le doigt le long du haut pour déchirer'}
 					</p>
-					<button class="open-btn" disabled={locked} onclick={tear}>
+					<button class="open-btn" disabled={locked || !selected?.available} onclick={tear}>
 						<span class="open-main">Ouvrir</span>
 						<span class="open-side mono">
-							{locked
-								? `dans ${formatCountdown(remaining)}`
-								: `Gratuit · ${game.boosterSize} cartes`}
+							{!selected?.available
+								? 'bientôt'
+								: locked
+									? `dans ${formatCountdown(remaining)}`
+									: `Gratuit · ${game.boosterSize} cartes`}
 						</span>
 					</button>
-					{#if topOdds}
+					{#if selected?.is_secret}
+						<p class="odds mono">Contenu secret : ses cartes se découvrent en l'ouvrant</p>
+					{:else if odds.length}
+						<ul class="odds-list mono" aria-label="Chance par carte">
+							{#each odds as o (o.id)}
+								<li style:--rc={o.color}><i></i>{o.name} <b>{o.pct} %</b></li>
+							{/each}
+						</ul>
+					{/if}
+					{#if game.pityLeft && selected?.available}
 						<p class="odds mono">
-							{topOdds.name} : {topOdds.pct} % par carte{game.pityLeft
-								? ` · garantie dans ${game.pityLeft} booster${game.pityLeft > 1 ? 's' : ''} au plus`
-								: ''}
+							Plus haute rareté du booster garantie dans {game.pityLeft} booster{game.pityLeft > 1
+								? 's'
+								: ''} au plus
 						</p>
 					{/if}
 					{#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -748,6 +826,83 @@
 		font-size: 0.7rem;
 		color: var(--mut);
 	}
+	.tagline {
+		margin: 0;
+		font-weight: 700;
+		color: var(--fg);
+	}
+	.odds-list {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px 12px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: 0.7rem;
+		color: var(--mut);
+	}
+	.odds-list li {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+	}
+	.odds-list i {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--rc);
+	}
+	.odds-list b {
+		color: var(--fg2);
+	}
+	.booster-tabs {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 8px;
+		margin-bottom: -12px;
+		transition: opacity 0.3s;
+	}
+	.booster-tabs.hidden {
+		opacity: 0;
+		pointer-events: none;
+	}
+	.booster-tabs button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 14px;
+		border-radius: var(--r-pill);
+		border: 1px solid var(--line2);
+		background: rgb(21 20 26 / 80%);
+		color: var(--fg2);
+		font: inherit;
+		font-weight: 700;
+		font-size: 0.85rem;
+		cursor: pointer;
+	}
+	.booster-tabs button i {
+		width: 10px;
+		height: 10px;
+		border-radius: 3px;
+		background: var(--bc);
+		box-shadow: 0 0 10px var(--bc);
+	}
+	.booster-tabs button.on {
+		color: #fff;
+		border-color: var(--bc);
+		background: color-mix(in srgb, var(--bc) 24%, rgb(21 20 26 / 85%));
+	}
+	.booster-tabs button.soon {
+		opacity: 0.6;
+	}
+	.booster-tabs small {
+		font-size: 0.6rem;
+		font-weight: 400;
+		text-transform: uppercase;
+		color: var(--mut);
+	}
 	.error {
 		margin: 0;
 		color: #ff8fa3;
@@ -759,13 +914,13 @@
 		padding: 13px 26px;
 		border: 0;
 		border-radius: var(--r-pill);
-		background: linear-gradient(180deg, var(--acc2), var(--acc) 60%);
+		background: linear-gradient(180deg, color-mix(in srgb, var(--oc) 72%, #fff), var(--oc) 60%);
 		color: #fff;
 		font: inherit;
 		cursor: pointer;
 		box-shadow:
 			inset 0 1px 0 rgb(255 255 255 / 25%),
-			0 10px 30px rgb(225 0 60 / 35%);
+			0 10px 30px color-mix(in srgb, var(--oc) 35%, transparent);
 		transition:
 			transform 0.15s,
 			filter 0.15s;

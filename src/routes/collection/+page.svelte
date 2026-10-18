@@ -2,9 +2,16 @@
 	import { fade, scale } from 'svelte/transition';
 	import Card from '#lib/components/Card.svelte';
 	import OwnersDialog from '#lib/components/OwnersDialog.svelte';
-	import { groupByCharacter } from '#lib/characters.js';
+	import { groupByCharacter, metFirst } from '#lib/characters.js';
 	import { countByCard } from '#lib/format.js';
-	import { categoryOf, game, rarityOf, withImageUrls } from '#lib/game.svelte.js';
+	import {
+		boosterOf,
+		categoryOf,
+		game,
+		rarityOf,
+		withImageUrls,
+		isCardVisible
+	} from '#lib/game.svelte.js';
 	import { supabase } from '#lib/supabase.js';
 
 	/** @type {any[]} */
@@ -26,7 +33,7 @@
 			supabase
 				.from('cards')
 				.select(
-					'id, character_id, name, title, subtitle, description, rarity_id, image_path, is_active, stat_1, stat_2'
+					'id, character_id, booster_id, name, title, subtitle, description, rarity_id, image_path, is_active, stat_1, stat_2'
 				),
 			supabase.from('characters').select('id, name, category_id, promo'),
 			supabase.from('user_cards').select('card_id').eq('owner_id', uid)
@@ -37,8 +44,9 @@
 			return;
 		}
 		const mine = countByCard(mineRes.data);
-		// Une carte retirée du jeu reste visible pour ceux qui la possèdent.
-		const visible = cardsRes.data.filter((c) => c.is_active || mine.has(c.id));
+		// Une carte retirée du jeu reste visible pour ceux qui la possèdent. Les cartes d'un booster
+		// secret restent cachées tant qu'on ne les a pas, même si la base les renvoie.
+		const visible = cardsRes.data.filter((c) => isCardVisible(c, mine.has(c.id)));
 		counts = mine;
 		characters = charactersRes.data;
 		catalog = await withImageUrls(visible);
@@ -50,14 +58,24 @@
 	});
 
 	const owned = $derived(catalog.filter((c) => counts.has(c.id)).length);
+	/** Personnages dont le joueur a au moins une carte : les autres restent des mystères. */
+	const met = $derived(new Set(catalog.filter((c) => counts.has(c.id)).map((c) => c.character_id)));
 	const groups = $derived(
-		groupByCharacter(characters, catalog, game.rarities, game.categories).filter(
-			(g) => g.versions.length
+		metFirst(
+			groupByCharacter(characters, catalog, game.rarities, game.categories, game.boosters).filter(
+				(g) => g.versions.length
+			),
+			met
 		)
 	);
-	const metCharacters = $derived(groups.filter((g) => g.versions.some((v) => counts.has(v.id))));
+	const metCharacters = $derived(groups.filter((g) => met.has(g.character.id)));
+	/** Boosters dont au moins une carte est visible : seuls ceux-là ont un filtre. */
+	const shownBoosters = $derived(
+		game.boosters.filter((b) => catalog.some((c) => c.booster_id === b.id))
+	);
+	// Les catégories ne regroupent que des personnages rencontrés, pour ne rien révéler.
 	const shownCategories = $derived(
-		game.categories.filter((c) => groups.some((g) => g.character.category_id === c.id))
+		game.categories.filter((c) => metCharacters.some((g) => g.character.category_id === c.id))
 	);
 
 	/** @param {any} card */
@@ -65,12 +83,17 @@
 		if (filter === 'owned') return counts.has(card.id);
 		if (filter === 'missing') return !counts.has(card.id);
 		if (filter.startsWith('r:')) return card.rarity_id === filter.slice(2);
+		if (filter.startsWith('b:')) return card.booster_id === filter.slice(2);
 		return true;
 	}
 
 	const shown = $derived(
 		groups
-			.filter((g) => !filter.startsWith('c:') || g.character.category_id === filter.slice(2))
+			.filter(
+				(g) =>
+					!filter.startsWith('c:') ||
+					(met.has(g.character.id) && g.character.category_id === filter.slice(2))
+			)
 			.map((g) => ({ ...g, cards: g.versions.filter(keep) }))
 			.filter((g) => g.cards.length)
 	);
@@ -108,6 +131,17 @@
 				<i class="dot"></i>{r.name}
 			</button>
 		{/each}
+		{#if shownBoosters.length > 1}
+			{#each shownBoosters as b (b.id)}
+				<button
+					class:on={filter === `b:${b.id}`}
+					style:--rc={b.color}
+					onclick={() => (filter = `b:${b.id}`)}
+				>
+					<i class="dot"></i>{b.name}
+				</button>
+			{/each}
+		{/if}
 		{#if shownCategories.length > 1}
 			{#each shownCategories as c (c.id)}
 				<button class:on={filter === `c:${c.id}`} onclick={() => (filter = `c:${c.id}`)}>
@@ -128,10 +162,20 @@
 	<div class="roster">
 		{#each shown as { character, versions, cards } (character.id)}
 			{@const have = versions.filter((v) => counts.has(v.id)).length}
-			<section class="person">
-				<a class="person-head" href="/personnage/{character.id}">
-					<h2>{character.name}</h2>
-					<span class="mono cat">{categoryOf(character.category_id)?.name ?? ''}</span>
+			{@const known = met.has(character.id)}
+			<section class="person" class:mystery={!known}>
+				<svelte:element
+					this={known ? 'a' : 'div'}
+					class="person-head"
+					href={known ? `/personnage/${character.id}` : undefined}
+				>
+					{#if known}
+						<h2>{character.name}</h2>
+						<span class="mono cat">{categoryOf(character.category_id)?.name ?? ''}</span>
+					{:else}
+						<h2>Personnage mystère</h2>
+						<span class="mono cat">à découvrir</span>
+					{/if}
 					<span class="dots" aria-label="{have} cartes obtenues sur {versions.length}">
 						{#each versions as v (v.id)}
 							<i
@@ -142,7 +186,7 @@
 						{/each}
 					</span>
 					<span class="mono progress">{have} / {versions.length}</span>
-				</a>
+				</svelte:element>
 				<div class="row">
 					{#each cards as card (card.id)}
 						<div class="cell">
@@ -152,9 +196,13 @@
 									<span class="count">x{counts.get(card.id)}</span>
 								{/if}
 							{:else}
+								{@const booster = boosterOf(card.booster_id)}
 								<div class="missing" style:--rc={rarityOf(card.rarity_id)?.color}>
 									<span>?</span>
 									<small>{rarityOf(card.rarity_id)?.name}</small>
+									{#if booster}
+										<small class="set-name" style:color={booster.color}>{booster.name}</small>
+									{/if}
 								</div>
 								<button class="who-btn mono" onclick={() => (whoHas = card)}>Qui l'a ?</button>
 							{/if}
@@ -167,7 +215,11 @@
 {/if}
 
 {#if whoHas}
-	<OwnersDialog card={whoHas} onclose={() => (whoHas = null)} />
+	<OwnersDialog
+		card={whoHas}
+		mystery={!met.has(whoHas.character_id)}
+		onclose={() => (whoHas = null)}
+	/>
 {/if}
 
 {#if selected}
@@ -187,7 +239,8 @@
 			<Card card={selected} size="lg" />
 			<div class="text">
 				<p class="mono kicker" style:color={rarityOf(selected.rarity_id)?.color}>
-					{rarityOf(selected.rarity_id)?.name}
+					{rarityOf(selected.rarity_id)?.name}{#if boosterOf(selected.booster_id)}
+						· Booster {boosterOf(selected.booster_id)?.name}{/if}
 				</p>
 				<h2>{selected.name}</h2>
 				{#if selected.title}<p class="title">{selected.title}</p>{/if}
@@ -289,7 +342,13 @@
 		margin: 0;
 		font-size: 1.25rem;
 	}
-	.person-head:hover h2 {
+	.mystery h2 {
+		color: var(--mut);
+	}
+	.mystery .cat {
+		color: var(--dim);
+	}
+	a.person-head:hover h2 {
 		color: var(--acc2);
 	}
 	.cat {
@@ -364,6 +423,9 @@
 		border: 2px dashed color-mix(in srgb, var(--rc) 50%, transparent);
 		background: rgb(255 255 255 / 3%);
 		color: rgb(255 255 255 / 25%);
+	}
+	.missing .set-name {
+		font-size: 0.62rem;
 	}
 	.missing span {
 		font-size: 2.6rem;

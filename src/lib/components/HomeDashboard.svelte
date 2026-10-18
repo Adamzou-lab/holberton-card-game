@@ -1,0 +1,829 @@
+<script>
+	import Card from '#lib/components/Card.svelte';
+	import { useServerClock } from '#lib/clock.svelte.js';
+	import { countByCard, formatCountdown, timeAgo } from '#lib/format.js';
+	import {
+		boosterOf,
+		game,
+		rarityLevel,
+		rarityOf,
+		withImageUrls,
+		isCardVisible
+	} from '#lib/game.svelte.js';
+	import { supabase } from '#lib/supabase.js';
+
+	/**
+	 * @typedef {{
+	 *   pulled_at: string, player_id: string, username: string, nickname: string,
+	 *   avatar_url: string | null, card_id: string, character_id: string, booster_id: string,
+	 *   name: string,
+	 *   title: string | null, rarity_id: string, image_path: string | null,
+	 *   known: boolean, image_url?: string | null
+	 * }} Pull
+	 * @typedef {{
+	 *   player_id: string, username: string, nickname: string, avatar_url: string | null,
+	 *   distinct_cards: number, total_cards: number
+	 * }} Collector
+	 */
+
+	const clock = useServerClock();
+	const uid = $derived(game.session?.user.id ?? '');
+
+	let loaded = $state(false);
+	let best = $state(/** @type {any[]} */ ([]));
+	let stats = $state({ owned: 0, total: 0, met: 0, characters: 0 });
+	let met = $state(/** @type {Set<string>} */ (new Set()));
+	let pulls = $state(/** @type {Pull[]} */ ([]));
+	let top = $state(/** @type {Collector[]} */ ([]));
+	/** Nombre de boosters ouverts par type, pour mettre en avant le préféré. */
+	let opened = $state(/** @type {Map<string, number>} */ (new Map()));
+
+	/** @param {string} id */
+	async function loadCollection(id) {
+		const [cardsRes, mineRes, openingsRes] = await Promise.all([
+			supabase
+				.from('cards')
+				.select(
+					'id, character_id, booster_id, name, title, subtitle, rarity_id, image_path, is_active, stat_1, stat_2'
+				),
+			supabase.from('user_cards').select('card_id, obtained_at').eq('owner_id', id),
+			supabase.from('booster_openings').select('booster_id').eq('user_id', id)
+		]);
+		/** @type {Map<string, number>} */
+		const byBooster = new Map();
+		for (const { booster_id } of openingsRes.data ?? []) {
+			if (booster_id) byBooster.set(booster_id, (byBooster.get(booster_id) ?? 0) + 1);
+		}
+		opened = byBooster;
+		const mine = mineRes.data ?? [];
+		const counts = countByCard(mine);
+		/** @type {Map<string, string>} */
+		const lastObtained = new Map();
+		for (const row of mine) {
+			if ((lastObtained.get(row.card_id) ?? '') < row.obtained_at)
+				lastObtained.set(row.card_id, row.obtained_at);
+		}
+		// Comme dans la collection : une carte retirée du jeu reste visible pour ceux qui l'ont,
+		// et celles d'un booster secret restent cachées tant qu'on ne les a pas.
+		const visible = (cardsRes.data ?? []).filter((c) => isCardVisible(c, counts.has(c.id)));
+		const owned = visible.filter((c) => counts.has(c.id));
+		met = new Set(owned.map((c) => c.character_id));
+		stats = {
+			owned: owned.length,
+			total: visible.length,
+			met: met.size,
+			characters: new Set(visible.map((c) => c.character_id)).size
+		};
+		const top3 = [...owned]
+			.sort(
+				(a, b) =>
+					rarityLevel(b.rarity_id) - rarityLevel(a.rarity_id) ||
+					(lastObtained.get(b.id) ?? '').localeCompare(lastObtained.get(a.id) ?? '')
+			)
+			.slice(0, 3);
+		best = await withImageUrls(top3);
+	}
+
+	async function loadFeed() {
+		const [pullsRes, topRes] = await Promise.all([
+			supabase.rpc('recent_big_pulls', { p_limit: 12 }),
+			supabase.rpc('top_collectors', { p_limit: 3 })
+		]);
+		// Un personnage jamais rencontré reste un mystère, même dans le fil.
+		const list = /** @type {Pull[]} */ (pullsRes.data ?? []).map((p) => {
+			const known = met.has(p.character_id) || p.player_id === uid;
+			return { ...p, known, image_path: known ? p.image_path : null };
+		});
+		pulls = await withImageUrls(list);
+		top = /** @type {Collector[]} */ (topRes.data ?? []);
+	}
+
+	$effect(() => {
+		if (!uid) return;
+		loadCollection(uid)
+			.then(loadFeed)
+			.finally(() => (loaded = true));
+		const timer = setInterval(loadFeed, 60_000);
+		return () => clearInterval(timer);
+	});
+
+	const remaining = $derived(game.nextBoosterAt - clock.now);
+	const ready = $derived(remaining <= 0);
+	const progress = $derived(
+		Math.min(1, Math.max(0, 1 - remaining / Math.max(1, game.boosterCooldownMs)))
+	);
+	const hours = $derived(
+		(Math.round((game.boosterCooldownMs / 3_600_000) * 10) / 10).toLocaleString('fr-FR')
+	);
+	const topRarity = $derived(game.rarities.at(-1));
+	/** Boosters qu'on peut choisir, et celui mis en avant : le plus ouvert, sinon le premier. */
+	const boosters = $derived(game.boosters.filter((b) => b.is_active));
+	const featured = $derived.by(() => {
+		const open = boosters.filter((b) => b.available);
+		const list = open.length ? open : boosters;
+		return [...list].sort((a, b) => (opened.get(b.id) ?? 0) - (opened.get(a.id) ?? 0))[0];
+	});
+	const featuredColor = $derived(featured?.color ?? '#e1003c');
+	const bigRarities = $derived(
+		game.rarities
+			.slice(-2)
+			.map((r) => (/[sx]$/.test(r.name) ? r.name : `${r.name}s`))
+			.join(' et ')
+	);
+	/** Trois places dans l'éventail : les meilleures cartes, sinon des cartes face cachée. */
+	const fan = $derived(
+		[0, 1, 2].map((i) => best[i] ?? { name: '', rarity_id: game.rarities[0]?.id ?? '' })
+	);
+	/** Podium dans l'ordre d'affichage : 2e, 1er, 3e. */
+	const podium = $derived(
+		[top[1], top[0], top[2]].map((p, i) => p && { ...p, place: [2, 1, 3][i] }).filter(Boolean)
+	);
+
+	const RING = 2 * Math.PI * 16;
+
+	/** @type {Record<string, string>} */
+	const ICONS = {
+		pack: 'M7 3h10l1.5 3v15h-13V6z M5.5 6h13 M12 10.5v6 M9 13.5h6',
+		cards: 'M9 3.5h10v14H9z M5 7v13.5h10',
+		user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 21c1.4-3.8 4.3-5.8 7.5-5.8s6.1 2 7.5 5.8',
+		star: 'M12 3.5l2.5 5.3 5.8.7-4.3 4 1.1 5.8L12 16.5l-5.1 2.8 1.1-5.8-4.3-4 5.8-.7z',
+		swap: 'M4 8.5h14l-3.5-3.5 M20 15.5H6l3.5 3.5',
+		friends:
+			'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 20c1-3.4 3.6-5.2 6.5-5.2s5.5 1.8 6.5 5.2 M15.5 4.3a3.5 3.5 0 0 1 0 6.4 M17.5 14.9c2 .6 3.3 2.3 4 5.1'
+	};
+</script>
+
+{#snippet icon(/** @type {string} */ name)}
+	<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
+{/snippet}
+
+<section class="banner" style:--bc={featuredColor}>
+	<span class="seahorse watermark" aria-hidden="true"></span>
+	<div class="banner-text">
+		<p class="kicker mono">
+			{opened.size ? 'Ton booster préféré' : 'Booster'} · gratuit
+		</p>
+		<h1>{featured?.name ?? 'Holberton'}</h1>
+		<p class="lead">
+			{#if featured?.tagline}{featured.tagline}.{/if}
+			{game.boosterSize} cartes toutes les {hours} h, au choix parmi {boosters.length} booster{boosters.length >
+			1
+				? 's'
+				: ''}.
+		</p>
+		<div class="actions">
+			{#if ready}
+				<a class="btn big" href="/booster?b={featured?.id ?? ''}">Ouvrir le booster</a>
+			{:else}
+				<a
+					class="wait"
+					href="/booster?b={featured?.id ?? ''}"
+					aria-label="Prochain booster dans {formatCountdown(remaining)}"
+				>
+					<svg viewBox="0 0 40 40" aria-hidden="true">
+						<circle class="track" cx="20" cy="20" r="16" />
+						<circle
+							class="fill"
+							cx="20"
+							cy="20"
+							r="16"
+							stroke-dasharray={RING}
+							stroke-dashoffset={RING * (1 - progress)}
+						/>
+					</svg>
+					<span>
+						<small class="mono">Prochain booster</small>
+						<b class="mono">{formatCountdown(remaining)}</b>
+					</span>
+				</a>
+			{/if}
+			<a class="btn ghost" href="/collection">Ma collection</a>
+		</div>
+		{#if boosters.length > 1}
+			<nav class="booster-links" aria-label="Les boosters">
+				{#each boosters as b (b.id)}
+					<a href="/booster?b={b.id}" style:--lc={b.color} class:soon={!b.available}>
+						<i></i>{b.name}
+					</a>
+				{/each}
+			</nav>
+		{/if}
+	</div>
+	<div class="banner-art" aria-hidden={!best.length}>
+		{#each fan as card, i (i)}
+			<div class="fan-card">
+				<Card
+					{card}
+					size="sm"
+					faceDown={!best[i]}
+					interactive={false}
+					aura={i === 0 && !!best[0]}
+				/>
+			</div>
+		{/each}
+	</div>
+</section>
+
+<div class="chips">
+	<a class="chip" href="/booster" style:--cc="var(--gold)">
+		<i>{@render icon('pack')}</i>
+		<b class="mono">{ready ? 'prêt' : formatCountdown(remaining)}</b>
+		<span>{ready ? 'booster à ouvrir' : 'avant le prochain booster'}</span>
+	</a>
+	<a class="chip" href="/collection" style:--cc="var(--acc2)">
+		<i>{@render icon('cards')}</i>
+		<b class="mono">{loaded ? `${stats.owned}/${stats.total}` : '...'}</b>
+		<span>cartes</span>
+	</a>
+	<a class="chip" href="/collection" style:--cc="var(--teal)">
+		<i>{@render icon('user')}</i>
+		<b class="mono">{loaded ? `${stats.met}/${stats.characters}` : '...'}</b>
+		<span>personnages rencontrés</span>
+	</a>
+	{#if game.pityLeft != null && topRarity}
+		<div class="chip" style:--cc={topRarity.color}>
+			<i>{@render icon('star')}</i>
+			<b class="mono">{game.pityLeft}</b>
+			<span>booster{game.pityLeft > 1 ? 's' : ''} avant la garantie</span>
+		</div>
+	{/if}
+	{#if game.pendingTrades > 0}
+		<a class="chip action" href="/echanges" style:--cc="#9fe0b4">
+			<i>{@render icon('swap')}</i>
+			<b class="mono">{game.pendingTrades}</b>
+			<span>offre{game.pendingTrades > 1 ? 's' : ''} reçue{game.pendingTrades > 1 ? 's' : ''}</span>
+			<em>Voir</em>
+		</a>
+	{/if}
+	{#if game.pendingFriends > 0}
+		<a class="chip action" href="/amis" style:--cc="#b072ff">
+			<i>{@render icon('friends')}</i>
+			<b class="mono">{game.pendingFriends}</b>
+			<span>demande{game.pendingFriends > 1 ? 's' : ''} d'ami</span>
+			<em>Voir</em>
+		</a>
+	{/if}
+</div>
+
+<section class="steps">
+	<article>
+		<span class="num">01</span>
+		<h2>Ouvre tes boosters</h2>
+		<p>
+			{game.boosterSize} cartes gratuites toutes les {hours} h, dans le booster de ton choix : chacun
+			a ses propres cartes.
+			{#if game.pityLeft != null}
+				Sa plus haute rareté est garantie si elle tarde trop à sortir.
+			{/if}
+		</p>
+	</article>
+	<article>
+		<span class="num">02</span>
+		<h2>Complète tes personnages</h2>
+		<p>
+			Chaque personnage existe en plusieurs raretés, avec une photo et un titre différents. Tire sa
+			première carte pour débloquer sa fiche.
+		</p>
+	</article>
+	<article>
+		<span class="num">03</span>
+		<h2>Échange avec tes amis</h2>
+		<p>Ajoute tes amis par pseudo, propose des échanges ou offre-leur tes doublons.</p>
+	</article>
+</section>
+
+<section class="pulls">
+	<header class="section-head">
+		<div>
+			<p class="kicker mono live">En direct · {bigRarities}</p>
+			<h2>Gros tirages</h2>
+		</div>
+	</header>
+	{#if !pulls.length}
+		<p class="muted">
+			{loaded ? 'Aucun gros tirage pour le moment. Le premier sera peut-être le tien.' : '...'}
+		</p>
+	{:else}
+		<div class="pull-row">
+			{#each pulls as p, i (`${p.card_id}-${p.pulled_at}-${i}`)}
+				{@const rarity = rarityOf(p.rarity_id)}
+				<article class="pull" style:--rc={rarity?.color}>
+					<Card
+						card={p.known ? { ...p, image_url: p.image_url } : { name: '', rarity_id: p.rarity_id }}
+						size="xs"
+						faceDown={!p.known}
+						glow={!p.known}
+						interactive={false}
+					/>
+					<p class="mono pull-rarity">{rarity?.name}</p>
+					{#if boosterOf(p.booster_id)}
+						<p class="mono pull-set" style:color={boosterOf(p.booster_id)?.color}>
+							{boosterOf(p.booster_id)?.name}
+						</p>
+					{/if}
+					<p class="pull-name">{p.known ? p.name : 'Personnage mystère'}</p>
+					<a
+						class="pull-player"
+						href={p.player_id === uid ? '/collection' : `/joueur/${p.player_id}`}
+					>
+						{p.player_id === uid ? 'toi' : `@${p.nickname}`}
+					</a>
+					<p class="mono pull-time">{timeAgo(p.pulled_at, clock.now)}</p>
+				</article>
+			{/each}
+		</div>
+	{/if}
+</section>
+
+<section class="top">
+	<header class="section-head">
+		<div>
+			<p class="kicker mono">Classement</p>
+			<h2>Top collectionneurs</h2>
+		</div>
+	</header>
+	{#if !podium.length}
+		<p class="muted">{loaded ? "Personne n'a encore de carte." : '...'}</p>
+	{:else}
+		<ol class="podium">
+			{#each podium as p (p.player_id)}
+				<li class="step p{p.place}">
+					<a href={p.player_id === uid ? '/collection' : `/joueur/${p.player_id}`}>
+						<span class="avatar">
+							{#if p.avatar_url}<img src={p.avatar_url} alt="" />{:else}{p.username.charAt(0)}{/if}
+						</span>
+						<strong>{p.username}</strong>
+						<span class="mono handle">@{p.nickname}</span>
+						<span class="mono score">{p.distinct_cards} cartes différentes</span>
+					</a>
+					<div class="block mono">{p.place}</div>
+				</li>
+			{/each}
+		</ol>
+	{/if}
+</section>
+
+<style>
+	/* ---------- Bannière ---------- */
+	.banner {
+		position: relative;
+		overflow: hidden;
+		display: grid;
+		grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+		align-items: center;
+		gap: 24px;
+		padding: clamp(24px, 4vw, 44px);
+		border-radius: var(--r-xl);
+		border: 1px solid color-mix(in srgb, var(--bc) 35%, transparent);
+		background:
+			radial-gradient(
+				circle at 78% 50%,
+				color-mix(in srgb, var(--bc) 38%, transparent),
+				transparent 55%
+			),
+			radial-gradient(circle at 10% 0%, rgb(245 197 24 / 10%), transparent 45%),
+			linear-gradient(135deg, color-mix(in srgb, var(--bc) 10%, #121117), #100e13 60%, #0e0d12);
+		box-shadow: 0 30px 80px rgb(0 0 0 / 40%);
+	}
+	.watermark {
+		position: absolute;
+		right: -40px;
+		top: -30px;
+		height: 135%;
+		color: rgb(255 255 255 / 4%);
+		transform: rotate(-10deg);
+		pointer-events: none;
+	}
+	.banner-text {
+		position: relative;
+		display: grid;
+		gap: 14px;
+		justify-items: start;
+	}
+	.kicker {
+		margin: 0;
+		font-size: 0.72rem;
+		text-transform: uppercase;
+		letter-spacing: 0.14em;
+		color: var(--gold);
+	}
+	.banner h1 {
+		margin: 0;
+		font-size: clamp(2.6rem, 7vw, 4.4rem);
+		line-height: 0.95;
+		letter-spacing: -0.03em;
+	}
+	.lead {
+		margin: 0;
+		max-width: 42ch;
+		color: var(--fg2);
+		line-height: 1.5;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 12px;
+		margin-top: 6px;
+	}
+	.btn.big {
+		padding: 15px 28px;
+		font-size: 1.05rem;
+		background: linear-gradient(180deg, #ffd84d, var(--gold) 60%);
+		color: #1b1400;
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 45%),
+			0 10px 30px rgb(245 197 24 / 30%);
+	}
+	.wait {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 8px 18px 8px 8px;
+		border-radius: var(--r-pill);
+		background: rgb(14 13 18 / 70%);
+		border: 1px solid var(--line2);
+		color: inherit;
+		text-decoration: none;
+	}
+	.wait svg {
+		width: 44px;
+		height: 44px;
+		transform: rotate(-90deg);
+	}
+	.wait circle {
+		fill: none;
+		stroke-width: 4;
+	}
+	.track {
+		stroke: var(--line2);
+	}
+	.fill {
+		stroke: var(--gold);
+		stroke-linecap: round;
+		transition: stroke-dashoffset 1s linear;
+	}
+	.wait span {
+		display: grid;
+	}
+	.wait small {
+		font-size: 0.66rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--mut);
+	}
+	.wait b {
+		font-size: 1.1rem;
+	}
+	.banner-art {
+		position: relative;
+		height: 260px;
+		display: grid;
+		place-items: center;
+	}
+	/* La meilleure carte au centre, les deux suivantes de part et d'autre. */
+	.fan-card {
+		position: absolute;
+		z-index: 1;
+		filter: drop-shadow(0 18px 30px rgb(0 0 0 / 55%));
+	}
+	.fan-card:nth-child(1) {
+		transform: scale(1.14);
+		z-index: 2;
+	}
+	.fan-card:nth-child(2) {
+		transform: translateX(-92px) translateY(14px) rotate(-9deg);
+	}
+	.fan-card:nth-child(3) {
+		transform: translateX(92px) translateY(14px) rotate(9deg);
+	}
+
+	/* ---------- Compteurs ---------- */
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+		margin: 16px 0 44px;
+	}
+	.chip {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 8px 14px 8px 8px;
+		border-radius: var(--r-lg);
+		background: var(--panel);
+		border: 1px solid var(--line2);
+		color: inherit;
+		text-decoration: none;
+		font-size: 0.85rem;
+	}
+	a.chip:hover {
+		border-color: color-mix(in srgb, var(--cc) 50%, var(--line2));
+	}
+	.chip i {
+		width: 30px;
+		height: 30px;
+		display: grid;
+		place-items: center;
+		border-radius: var(--r-sm);
+		background: color-mix(in srgb, var(--cc) 16%, transparent);
+		color: var(--cc);
+	}
+	.chip svg {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.chip b {
+		color: var(--cc);
+		font-size: 0.95rem;
+	}
+	.chip span {
+		color: var(--fg2);
+	}
+	.chip em {
+		margin-left: 4px;
+		padding: 4px 10px;
+		border-radius: var(--r-pill);
+		background: color-mix(in srgb, var(--cc) 22%, transparent);
+		color: var(--cc);
+		font-style: normal;
+		font-weight: 700;
+		font-size: 0.75rem;
+	}
+
+	/* ---------- 01 · 02 · 03 ---------- */
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 28px;
+		margin-bottom: 56px;
+	}
+	.num {
+		display: block;
+		font-family: var(--disp);
+		font-weight: 800;
+		font-size: 2.6rem;
+		line-height: 1;
+		color: var(--acc2);
+	}
+	.steps h2 {
+		margin: 8px 0 6px;
+		font-size: 1.1rem;
+	}
+	.steps p {
+		margin: 0;
+		color: var(--fg2);
+		font-size: 0.9rem;
+		line-height: 1.55;
+	}
+
+	/* ---------- Gros tirages ---------- */
+	.section-head {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		margin-bottom: 16px;
+	}
+	.section-head h2 {
+		margin: 4px 0 0;
+		font-size: clamp(1.5rem, 4vw, 2rem);
+	}
+	.live {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--acc2);
+	}
+	.live::before {
+		content: '';
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--acc2);
+		box-shadow: 0 0 10px var(--acc2);
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	@keyframes pulse {
+		50% {
+			opacity: 0.35;
+		}
+	}
+	.pulls {
+		margin-bottom: 56px;
+	}
+	.pull-row {
+		display: flex;
+		gap: 14px;
+		overflow-x: auto;
+		padding: 6px 2px 10px;
+	}
+	.pull {
+		flex: none;
+		width: 140px;
+		display: grid;
+		justify-items: center;
+		gap: 4px;
+		padding: 14px 10px 12px;
+		border-radius: var(--r-lg);
+		background: linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--rc) 12%, var(--panel)),
+			var(--panel)
+		);
+		border: 1px solid color-mix(in srgb, var(--rc) 35%, var(--line2));
+		text-align: center;
+	}
+	.pull p {
+		margin: 0;
+	}
+	.pull-set {
+		font-size: 0.6rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+	}
+	.booster-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 14px;
+		margin-top: 4px;
+	}
+	.booster-links a {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 0.8rem;
+		font-weight: 700;
+		color: var(--fg2);
+		text-decoration: none;
+	}
+	.booster-links a:hover {
+		color: var(--fg);
+	}
+	.booster-links a.soon {
+		opacity: 0.55;
+	}
+	.booster-links i {
+		width: 9px;
+		height: 9px;
+		border-radius: 3px;
+		background: var(--lc);
+		box-shadow: 0 0 8px var(--lc);
+	}
+	.pull-rarity {
+		margin-top: 8px !important;
+		font-size: 0.64rem;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.1em;
+		color: var(--rc);
+	}
+	.pull-name {
+		max-width: 100%;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		font-weight: 700;
+		font-size: 0.9rem;
+		line-height: 1.25;
+	}
+	.pull-player {
+		font-size: 0.8rem;
+		color: var(--fg2);
+		text-decoration: none;
+	}
+	.pull-player:hover {
+		color: var(--fg);
+	}
+	.pull-time {
+		font-size: 0.66rem;
+		color: var(--mut);
+	}
+
+	/* ---------- Podium ---------- */
+	.top {
+		margin-bottom: 40px;
+	}
+	.podium {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 200px));
+		justify-content: center;
+		align-items: end;
+		gap: 14px;
+	}
+	.step {
+		display: grid;
+		gap: 10px;
+	}
+	.step a {
+		display: grid;
+		justify-items: center;
+		gap: 3px;
+		color: inherit;
+		text-decoration: none;
+		text-align: center;
+	}
+	.avatar {
+		width: 56px;
+		height: 56px;
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		margin-bottom: 6px;
+		border-radius: 50%;
+		background: var(--raise);
+		font-weight: 800;
+		text-transform: uppercase;
+		box-shadow: 0 0 0 3px var(--pc, var(--line2));
+	}
+	.avatar img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.step strong {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.handle {
+		font-size: 0.72rem;
+		color: var(--mut);
+	}
+	.score {
+		font-size: 0.72rem;
+		color: var(--fg2);
+	}
+	.block {
+		display: grid;
+		place-items: center;
+		border-radius: var(--r-md) var(--r-md) 0 0;
+		background: linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--pc) 30%, var(--panel)),
+			var(--panel)
+		);
+		border: 1px solid color-mix(in srgb, var(--pc) 45%, var(--line2));
+		border-bottom: 0;
+		font-size: 1.6rem;
+		font-weight: 800;
+		color: var(--pc);
+	}
+	.p1 {
+		--pc: var(--gold);
+		grid-column: 2;
+	}
+	.p2 {
+		--pc: #c9cdd6;
+		grid-column: 1;
+	}
+	.p3 {
+		--pc: #d08a4e;
+		grid-column: 3;
+	}
+	.step {
+		grid-row: 1;
+	}
+	.p1 .block {
+		height: 110px;
+	}
+	.p2 .block {
+		height: 80px;
+	}
+	.p3 .block {
+		height: 60px;
+	}
+	.p1 .avatar {
+		width: 68px;
+		height: 68px;
+	}
+
+	.muted {
+		margin: 0;
+		color: var(--fg2);
+	}
+
+	@media (max-width: 760px) {
+		.banner {
+			grid-template-columns: 1fr;
+		}
+		.banner-art {
+			height: 230px;
+			order: -1;
+		}
+		.steps {
+			grid-template-columns: 1fr;
+			gap: 20px;
+		}
+	}
+</style>

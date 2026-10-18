@@ -75,7 +75,7 @@ select set_config('request.jwt.claims',
 
 select is(
   (select array_agg(t.is_new_character order by t.n) from public.open_booster() with ordinality as t(
-     user_card_id, card_id, character_id, name, title, subtitle, rarity_id, image_path,
+     user_card_id, card_id, character_id, booster_id, name, title, subtitle, rarity_id, image_path,
      stat_1, stat_2, is_new, is_new_character, n)),
   array[true, false],
   'la 1re carte d''un personnage est un nouveau personnage, la suivante une nouvelle version');

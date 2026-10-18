@@ -5,9 +5,11 @@
 	import {
 		activateCards,
 		deleteCard,
+		deleteBooster,
 		deleteCharacter,
 		deleteRarity,
 		loadAdminData,
+		saveBoosters,
 		saveCard,
 		saveCategories,
 		saveCharacter,
@@ -23,9 +25,12 @@
 	/** @typedef {import('#lib/admin-api.js').CardRow} CardRow */
 	/** @typedef {import('#lib/admin-api.js').CharacterRow & { id: string }} Character */
 	/** @typedef {import('#lib/admin-api.js').CategoryRow} CategoryRow */
+	/** @typedef {import('#lib/admin-api.js').BoosterRow} BoosterRow */
 	/** @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} RarityRow */
 
-	let tab = $state(/** @type {'characters' | 'rarities' | 'settings'} */ ('characters'));
+	let tab = $state(
+		/** @type {'characters' | 'boosters' | 'rarities' | 'settings'} */ ('characters')
+	);
 	let loading = $state(true);
 	let error = $state('');
 	let notice = $state('');
@@ -33,6 +38,9 @@
 	let cards = $state(/** @type {(CardRow & { id: string })[]} */ ([]));
 	let characters = $state(/** @type {Character[]} */ ([]));
 	let categoryRows = $state(/** @type {CategoryRow[]} */ ([]));
+	let boosterRows = $state(/** @type {BoosterRow[]} */ ([]));
+	/** Booster dont on remplit les cases dans l'onglet Personnages. */
+	let currentBooster = $state('holberton');
 	let copies = $state(/** @type {Map<string, number>} */ (new Map()));
 	let urls = $state(/** @type {Map<string, string>} */ (new Map()));
 	let rarityRows = $state(/** @type {RarityRow[]} */ ([]));
@@ -63,6 +71,7 @@
 	);
 	let newRarity = $state({ name: '', color: '#4d9bff', drop_weight: 10 });
 	let newCategory = $state('');
+	let newBooster = $state({ name: '', color: '#1e9e57' });
 
 	const isAdmin = $derived(game.profile?.is_admin === true);
 
@@ -73,6 +82,10 @@
 			cards = data.cards;
 			characters = data.characters;
 			categoryRows = data.categories.map((c) => ({ ...c }));
+			boosterRows = data.boosters.map((b) => ({ ...b }));
+			if (!boosterRows.some((b) => b.id === currentBooster) && boosterRows[0]) {
+				currentBooster = boosterRows[0].id;
+			}
 			copies = data.copies;
 			rarityRows = data.rarities.map((/** @type {RarityRow} */ r) => ({ ...r }));
 			form = {
@@ -121,11 +134,26 @@
 	const chances = $derived(dropChances(rarityRows, activeCounts));
 	const drafts = $derived(cards.filter((c) => !c.is_active));
 	const groups = $derived(groupByCharacter(characters, cards, rarityRows, categoryRows));
+	/** Cartes par booster, pour les compteurs des onglets de booster. */
+	const boosterCounts = $derived.by(() => {
+		const m = new Map();
+		for (const c of cards) m.set(c.booster_id, (m.get(c.booster_id) ?? 0) + 1);
+		return m;
+	});
+	const boosterActiveCounts = $derived.by(() => {
+		const m = new Map();
+		for (const c of cards) if (c.is_active) m.set(c.booster_id, (m.get(c.booster_id) ?? 0) + 1);
+		return m;
+	});
+	const currentBoosterRow = $derived(boosterRows.find((b) => b.id === currentBooster));
+	/** @param {string} id */
+	const boosterName = (id) => boosterRows.find((b) => b.id === id)?.name ?? id;
 	const shown = $derived.by(() => {
 		const q = search.trim().toLocaleLowerCase('fr');
 		return groups.filter(({ character, versions }) => {
-			if (filter === 'drafts' && !versions.some((v) => !v.is_active)) return false;
-			if (filter === 'empty' && versions.length) return false;
+			const here = versions.filter((v) => v.booster_id === currentBooster);
+			if (filter === 'drafts' && !here.some((v) => !v.is_active)) return false;
+			if (filter === 'empty' && here.length) return false;
 			if (filter.startsWith('c:') && character.category_id !== filter.slice(2)) return false;
 			if (!q) return true;
 			const text = [character.name, character.promo, ...versions.map((v) => v.title)].join(' ');
@@ -133,12 +161,17 @@
 		});
 	});
 
-	/** Raretés déjà prises par les autres versions du personnage en cours d'édition. */
+	/** Raretés déjà prises par les autres cartes du personnage dans le même booster. */
 	const takenRarities = $derived(
 		new Set(
 			editing
 				? cards
-						.filter((c) => c.character_id === editing?.character_id && c.id !== editing?.id)
+						.filter(
+							(c) =>
+								c.character_id === editing?.character_id &&
+								c.booster_id === editing?.booster_id &&
+								c.id !== editing?.id
+						)
 						.map((c) => c.rarity_id)
 				: []
 		)
@@ -172,15 +205,18 @@
 			rarityId ??
 			firstFreeRarity(
 				rarityRows,
-				cards.filter((c) => c.character_id === character.id).map((c) => c.rarity_id)
+				cards
+					.filter((c) => c.character_id === character.id && c.booster_id === currentBooster)
+					.map((c) => c.rarity_id)
 			);
 		if (!rarity) {
-			notice = `${character.name} a déjà une carte dans chaque rareté.`;
+			notice = `${character.name} a déjà une carte dans chaque rareté du booster ${boosterName(currentBooster)}.`;
 			return close();
 		}
 		resetPhoto();
 		editing = {
 			character_id: character.id,
+			booster_id: currentBooster,
 			name: character.name,
 			title: '',
 			subtitle: null,
@@ -366,13 +402,18 @@
 				const ownerId = owner.id;
 				const rarity = firstFreeRarity(
 					rarityRows,
-					cards.filter((c) => c.character_id === ownerId).map((c) => c.rarity_id)
+					cards
+						.filter((c) => c.character_id === ownerId && c.booster_id === currentBooster)
+						.map((c) => c.rarity_id)
 				);
-				if (!rarity) throw new Error(`${owner.name} a déjà une carte dans chaque rareté`);
+				if (!rarity) {
+					throw new Error(`${owner.name} a déjà une carte dans chaque rareté de ce booster`);
+				}
 				const photo = await autoCropFile(file);
 				const saved = await saveCard(
 					{
 						character_id: ownerId,
+						booster_id: currentBooster,
 						name: owner.name,
 						title: null,
 						subtitle: null,
@@ -464,6 +505,67 @@
 		}
 	}
 
+	// ---------- Boosters ----------
+	/** @param {number} i @param {number} dir */
+	function moveBooster(i, dir) {
+		const j = i + dir;
+		if (j < 0 || j >= boosterRows.length) return;
+		const rows = [...boosterRows];
+		[rows[i], rows[j]] = [rows[j], rows[i]];
+		boosterRows = rows;
+	}
+
+	async function persistBoosters() {
+		error = '';
+		if (boosterRows.some((b) => !b.name.trim())) return (error = 'Chaque booster a un nom.');
+		try {
+			await saveBoosters(
+				boosterRows.map((b, i) => ({
+					...b,
+					name: b.name.trim(),
+					tagline: b.tagline?.trim() || null,
+					sort_order: i + 1
+				}))
+			);
+			notice = 'Boosters enregistrés.';
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
+	async function addBooster() {
+		const id = slugify(newBooster.name);
+		if (!id) return (error = 'Donne un nom au booster.');
+		if (boosterRows.some((b) => b.id === id)) return (error = 'Ce booster existe déjà.');
+		boosterRows = [
+			...boosterRows,
+			{
+				id,
+				name: newBooster.name.trim(),
+				color: newBooster.color,
+				tagline: null,
+				is_secret: false,
+				is_active: true,
+				sort_order: boosterRows.length + 1
+			}
+		];
+		await persistBoosters();
+		newBooster = { name: '', color: '#1e9e57' };
+	}
+
+	/** @param {BoosterRow} b */
+	async function removeBooster(b) {
+		if (!confirm(`Supprimer le booster « ${b.name} » ?`)) return;
+		try {
+			await deleteBooster(b.id);
+			boosterRows = boosterRows.filter((x) => x.id !== b.id);
+			if (currentBooster === b.id) currentBooster = boosterRows[0]?.id ?? '';
+			notice = 'Booster supprimé.';
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
 	// ---------- Réglages ----------
 	async function persistSettings() {
 		error = '';
@@ -543,6 +645,14 @@
 				</button>
 				<button
 					role="tab"
+					aria-selected={tab === 'boosters'}
+					class:on={tab === 'boosters'}
+					onclick={() => (tab = 'boosters')}
+				>
+					Boosters <span class="mono">{boosterRows.length}</span>
+				</button>
+				<button
+					role="tab"
 					aria-selected={tab === 'rarities'}
 					class:on={tab === 'rarities'}
 					onclick={() => (tab = 'rarities')}
@@ -585,11 +695,34 @@
 					<option value="empty">Sans carte</option>
 				</select>
 				<div class="spacer"></div>
-				<label class="btn ghost file-btn" title="adam.jpg, adam_2.jpg : deux cartes d'Adam">
+				<label
+					class="btn ghost file-btn"
+					title="adam.jpg, adam_2.jpg : deux cartes d'Adam dans le booster {currentBoosterRow?.name ??
+						''}"
+				>
 					Importer des photos
 					<input type="file" accept="image/*" multiple onchange={bulkImport} />
 				</label>
 				<button class="btn" onclick={() => editPerson()}>Nouveau personnage</button>
+			</div>
+
+			<div class="booster-switch" role="group" aria-label="Booster à remplir">
+				{#each boosterRows as b (b.id)}
+					<button
+						class:on={b.id === currentBooster}
+						class:off={!b.is_active}
+						style:--bc={b.color}
+						aria-pressed={b.id === currentBooster}
+						onclick={() => (currentBooster = b.id)}
+					>
+						<i></i>{b.name}
+						<span class="mono"
+							>{boosterActiveCounts.get(b.id) ?? 0}/{boosterCounts.get(b.id) ?? 0}</span
+						>
+						{#if b.is_secret}<small class="mono">secret</small>{/if}
+						{#if !b.is_active}<small class="mono">désactivé</small>{/if}
+					</button>
+				{/each}
 			</div>
 
 			{#if importing && importing.done < importing.total}
@@ -616,6 +749,7 @@
 			{:else}
 				<div class="roster">
 					{#each shown as { character, versions } (character.id)}
+						{@const here = versions.filter((v) => v.booster_id === currentBooster)}
 						<article class="person">
 							<header class="person-head">
 								<div>
@@ -623,14 +757,20 @@
 									<p class="mono person-meta">
 										<span class="cat">{categoryName(character.category_id)}</span>
 										{#if character.promo}<span>{character.promo}</span>{/if}
-										<span>{versions.length} / {rarityRows.length} cartes</span>
+										<span
+											>{here.length} / {rarityRows.length} dans {currentBoosterRow?.name ??
+												''}</span
+										>
+										{#if versions.length > here.length}
+											<span>{versions.length} au total</span>
+										{/if}
 									</p>
 								</div>
 								<button class="link" onclick={() => editPerson(character)}>modifier</button>
 							</header>
 							<div class="slots">
 								{#each rarityRows as r (r.id)}
-									{@const card = versions.find((v) => v.rarity_id === r.id)}
+									{@const card = here.find((v) => v.rarity_id === r.id)}
 									{#if card}
 										<button class="tile" class:draft={!card.is_active} onclick={() => edit(card)}>
 											<Card
@@ -650,7 +790,9 @@
 											class="slot-empty"
 											style:--rc={r.color}
 											onclick={() => newCard(character, r.id)}
-											aria-label="Créer la carte {r.name} {deName(character.name)}"
+											aria-label="Créer la carte {r.name} {deName(
+												character.name
+											)} dans {currentBoosterRow?.name ?? ''}"
 										>
 											<span>+</span>
 											<small class="mono">{r.name}</small>
@@ -662,6 +804,74 @@
 					{/each}
 				</div>
 			{/if}
+		{:else if tab === 'boosters'}
+			<p class="muted">
+				Chaque booster ne tire que dans ses propres cartes. Le délai entre deux boosters et la
+				garantie sont communs à tous. Un booster secret cache ses cartes et ses chances tant qu'on
+				ne les a pas tirées. Un booster désactivé disparaît de la page d'ouverture.
+			</p>
+			<div class="table">
+				<div class="row brow th mono">
+					<span>Ordre</span><span>Nom</span><span>Couleur</span><span>Accroche</span><span
+						>Secret</span
+					><span>Actif</span><span>En jeu</span><span></span>
+				</div>
+				{#each boosterRows as b, i (b.id)}
+					<div class="row brow">
+						<span class="order">
+							<button
+								class="mini-btn"
+								onclick={() => moveBooster(i, -1)}
+								disabled={i === 0}
+								aria-label="Monter">↑</button
+							>
+							<button
+								class="mini-btn"
+								onclick={() => moveBooster(i, 1)}
+								disabled={i === boosterRows.length - 1}
+								aria-label="Descendre">↓</button
+							>
+						</span>
+						<input class="field" maxlength="40" bind:value={b.name} aria-label="Nom du booster" />
+						<input class="color" type="color" bind:value={b.color} aria-label="Couleur" />
+						<input
+							class="field"
+							maxlength="120"
+							bind:value={b.tagline}
+							placeholder="Phrase d'accroche"
+							aria-label="Phrase d'accroche"
+						/>
+						<input type="checkbox" bind:checked={b.is_secret} aria-label="Booster secret" />
+						<input type="checkbox" bind:checked={b.is_active} aria-label="Booster actif" />
+						<span class="mono"
+							>{boosterActiveCounts.get(b.id) ?? 0} / {boosterCounts.get(b.id) ?? 0}</span
+						>
+						<button
+							class="link danger"
+							onclick={() => removeBooster(b)}
+							disabled={(boosterCounts.get(b.id) ?? 0) > 0}
+							title={(boosterCounts.get(b.id) ?? 0) > 0 ? 'Des cartes sont dans ce booster' : ''}
+						>
+							supprimer
+						</button>
+					</div>
+				{/each}
+			</div>
+			<button class="btn" onclick={persistBoosters}>Enregistrer les boosters</button>
+
+			<div class="add-rarity">
+				<h2>Ajouter un booster</h2>
+				<div class="inline">
+					<input
+						class="field"
+						placeholder="Nom (ex. Soirée)"
+						maxlength="40"
+						bind:value={newBooster.name}
+					/>
+					<input class="color" type="color" bind:value={newBooster.color} aria-label="Couleur" />
+					<button class="btn ghost" onclick={addBooster}>Ajouter</button>
+				</div>
+			</div>
 		{:else if tab === 'rarities'}
 			<p class="muted">
 				Le poids fixe la fréquence : une rareté de poids 60 sort 30 fois plus souvent qu'une rareté
@@ -844,6 +1054,22 @@
 							placeholder="Debug Master"
 						/>
 					</label>
+
+					<fieldset>
+						<legend>Booster</legend>
+						<div class="rarity-pick">
+							{#each boosterRows as b (b.id)}
+								<label
+									class="rarity-opt"
+									style:--rc={b.color}
+									class:on={editing.booster_id === b.id}
+								>
+									<input type="radio" name="booster" value={b.id} bind:group={editing.booster_id} />
+									<i></i>{b.name}
+								</label>
+							{/each}
+						</div>
+					</fieldset>
 
 					<fieldset>
 						<legend>Rareté</legend>
@@ -1232,6 +1458,57 @@
 		color: var(--mut);
 	}
 
+	.booster-switch {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.booster-switch button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 14px;
+		border-radius: var(--r-pill);
+		border: 1px solid var(--line2);
+		background: var(--panel);
+		color: var(--fg2);
+		font: inherit;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.booster-switch i {
+		width: 10px;
+		height: 10px;
+		border-radius: 3px;
+		background: var(--bc);
+		box-shadow: 0 0 8px var(--bc);
+	}
+	.booster-switch .mono {
+		font-size: 0.7rem;
+		font-weight: 400;
+		color: var(--mut);
+	}
+	.booster-switch small {
+		font-size: 0.62rem;
+		text-transform: uppercase;
+		color: var(--gold);
+	}
+	.booster-switch button.on {
+		color: var(--fg);
+		border-color: var(--bc);
+		background: color-mix(in srgb, var(--bc) 18%, var(--panel));
+	}
+	.booster-switch button.off {
+		opacity: 0.6;
+	}
+	.row.brow {
+		grid-template-columns: 70px minmax(120px, 1fr) 54px minmax(160px, 1.5fr) 56px 50px 70px 80px;
+	}
+	.brow input[type='checkbox'] {
+		width: 18px;
+		height: 18px;
+		accent-color: var(--acc);
+	}
 	.roster {
 		display: grid;
 		gap: 14px;
@@ -1527,6 +1804,15 @@
 	}
 
 	@media (max-width: 900px) {
+		.row.brow {
+			grid-template-columns: 64px 1fr 48px;
+		}
+		.row.brow > :nth-child(4) {
+			grid-column: 1 / -1;
+		}
+		.row.brow.th {
+			display: none;
+		}
 		.editor-body {
 			grid-template-columns: 1fr;
 		}
