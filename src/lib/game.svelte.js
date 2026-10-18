@@ -14,6 +14,7 @@ import { supabase } from './supabase.js';
  *   pendingFriends: number,
  *   boosterSize: number,
  *   nextBoosterAt: number,
+ *   pityLeft: number | null,
  *   clockOffset: number
  * }} GameState
  */
@@ -33,6 +34,8 @@ export const game = $state({
 	pendingFriends: 0,
 	boosterSize: 3,
 	nextBoosterAt: 0,
+	/** Boosters restants avant la garantie de la rareté la plus haute (null : désactivée). */
+	pityLeft: null,
 	/** Écart serveur moins navigateur, en ms. */
 	clockOffset: 0
 });
@@ -110,13 +113,14 @@ export async function refreshProfile() {
 export async function refreshBoosterStatus() {
 	const { data: raw } = await supabase.rpc('booster_status').single();
 	const data =
-		/** @type {{ next_booster_at: string, server_now: string, booster_size: number } | null} */ (
+		/** @type {{ next_booster_at: string, server_now: string, booster_size: number, pity_left: number | null } | null} */ (
 			raw
 		);
 	if (!data) return;
 	game.nextBoosterAt = new Date(data.next_booster_at).getTime();
 	game.clockOffset = new Date(data.server_now).getTime() - Date.now();
 	game.boosterSize = data.booster_size;
+	game.pityLeft = data.pity_left;
 }
 
 /** Heure du serveur estimée. */

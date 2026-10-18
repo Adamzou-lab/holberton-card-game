@@ -31,7 +31,8 @@
 		booster_size: 3,
 		cooldown_hours: 5,
 		max_trade_items: 10,
-		stat_labels: ['POW', 'AURA']
+		stat_labels: ['POW', 'AURA'],
+		pity_threshold: 100
 	});
 
 	let search = $state('');
@@ -63,7 +64,8 @@
 				booster_size: data.settings.booster_size,
 				cooldown_hours: intervalToHours(data.settings.booster_cooldown),
 				max_trade_items: data.settings.max_trade_items,
-				stat_labels: [...data.settings.stat_labels]
+				stat_labels: [...data.settings.stat_labels],
+				pity_threshold: data.settings.pity_threshold
 			};
 			await refreshUrls(data.cards);
 		} catch (e) {
@@ -572,6 +574,18 @@
 						min="1"
 						max="50"
 						bind:value={form.max_trade_items}
+					/>
+				</label>
+				<label>
+					<span
+						>Garantie de la rareté la plus haute (au plus tard au N-ième booster, 0 = désactivée)</span
+					>
+					<input
+						class="field num"
+						type="number"
+						min="0"
+						max="1000"
+						bind:value={form.pity_threshold}
 					/>
 				</label>
 				<button class="btn" onclick={persistSettings}>Enregistrer les réglages</button>

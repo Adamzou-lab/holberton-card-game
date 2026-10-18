@@ -5,7 +5,10 @@
 	import Card from '#lib/components/Card.svelte';
 	import { useServerClock } from '#lib/clock.svelte.js';
 	import { formatCountdown, initials, sortForReveal } from '#lib/format.js';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { game, openBooster, rarityLevel, rarityOf, withImageUrls } from '#lib/game.svelte.js';
+	import { Particles } from '#lib/particles.js';
+	import { REVEAL_AT, fxFor, tierOf } from '#lib/rarity-fx.js';
 	import { isMuted, setMuted, sfx } from '#lib/sfx.js';
 
 	/** @typedef {'ready' | 'charging' | 'torn' | 'reveal' | 'summary'} Phase */
@@ -23,10 +26,58 @@
 	let error = $state('');
 	let muted = $state(isMuted());
 
+	const RAINBOW = ['#ff4d6d', '#f5c518', '#3fbf7f', '#4dd6ff', '#b072ff', '#ff8fd0'];
+
 	const remaining = $derived(game.nextBoosterAt - clock.now);
 	const locked = $derived(remaining > 0);
 	const current = $derived(cards[index]);
 	const currentLevel = $derived(current ? rarityLevel(current.rarity_id) : 0);
+
+	/** Niveau d'effet (0 à 5) d'une rareté. @param {string} rarityId */
+	const tierFor = (rarityId) => tierOf(rarityLevel(rarityId), game.rarities.length);
+	const currentFx = $derived(fxFor(current ? tierFor(current.rarity_id) : 0));
+
+	// Mise en scène de la révélation.
+	let busy = $state(false);
+	let suspense = $state(false);
+	let shake = $state(0);
+	let flipMs = $state(750);
+	/** @type {{ color: string, rainbow: boolean } | null} */
+	let rays = $state(null);
+	/** @type {{ key: number, color: string } | null} */
+	let flashFx = $state(null);
+	/** @type {{ key: number, text: string, color: string, tier: number } | null} */
+	let banner = $state(null);
+	/** @type {{ key: number, letter: string, color: string } | null} */
+	let stamp = $state(null);
+	/** @type {HTMLElement | undefined} */
+	let currentEl = $state();
+
+	// Halo derrière la pile : couleur de la meilleure carte encore cachée.
+	const halo = $derived.by(() => {
+		const hidden = cards.filter((_, i) => i > index || (i === index && !flipped));
+		let best = null;
+		for (const c of hidden)
+			if (!best || rarityLevel(c.rarity_id) > rarityLevel(best.rarity_id)) best = c;
+		if (!best) return null;
+		const tier = tierFor(best.rarity_id);
+		return { color: rarityOf(best.rarity_id)?.color ?? '#ffffff', tier, rainbow: tier >= 5 };
+	});
+
+	// Particules : une couche par-dessus la scène, avec des poussières d'ambiance.
+	/** @type {HTMLCanvasElement | undefined} */
+	let canvas = $state();
+	/** @type {Particles | null} */
+	let particles = null;
+	$effect(() => {
+		if (!canvas) return;
+		const p = new Particles(canvas);
+		particles = p;
+		return () => {
+			p.destroy();
+			particles = null;
+		};
+	});
 
 	// Chance d'obtenir la rareté la plus haute sur une carte.
 	const topOdds = $derived.by(() => {
@@ -34,7 +85,10 @@
 		const top = game.rarities.at(-1);
 		if (!top || !total) return null;
 		const pct = (Number(top.drop_weight) / total) * 100;
-		return { name: top.name, pct: pct < 10 ? pct.toFixed(1) : Math.round(pct).toString() };
+		return {
+			name: top.name,
+			pct: pct.toLocaleString('fr-FR', { maximumFractionDigits: pct < 10 ? 1 : 0 })
+		};
 	});
 
 	// Couleur d'ambiance de la scène : celle de la rareté dès qu'elle dépasse commune.
@@ -48,6 +102,10 @@
 				return rarityOf(best.rarity_id)?.color ?? AMBIENT;
 		}
 		return AMBIENT;
+	});
+
+	$effect(() => {
+		if (!prefersReducedMotion.current) particles?.ambient(ambient, 26);
 	});
 
 	// Éventail du récapitulatif : la meilleure carte au centre, les autres alternées autour.
@@ -83,6 +141,19 @@
 			return;
 		}
 		sfx.tear();
+		// Éclats de l'emballage le long de la ligne de déchirure.
+		const pack = document.querySelector('.scene .wrap')?.getBoundingClientRect();
+		if (particles && pack && !prefersReducedMotion.current) {
+			particles.burst(pack.left + pack.width / 2, pack.top + pack.height * 0.17, {
+				count: 46,
+				colors: ['#e1003c', '#ffffff', '#f5c518', '#ffffff'],
+				shape: 'shard',
+				speed: [140, 520],
+				size: [3, 9],
+				life: [0.8, 1.6],
+				gravity: 420
+			});
+		}
 		phase = 'torn';
 		flash = true;
 		await wait(260);
@@ -93,15 +164,33 @@
 		phase = 'reveal';
 	}
 
-	function advance() {
-		if (phase !== 'reveal' || !current) return;
+	async function advance() {
+		if (phase !== 'reveal' || !current || busy) return;
 		if (!flipped) {
+			busy = true;
+			const card = current;
+			const tier = tierFor(card.rarity_id);
+			const fx = fxFor(tier);
+			const reduced = prefersReducedMotion.current;
+			// Suspense avant les cartes très rares : écran assombri, carte qui vibre, son qui monte.
+			if (fx.suspense && !reduced) {
+				suspense = true;
+				sfx.riser(tier >= 5 ? 1.2 : 0.8);
+				sfx.rumble(tier >= 5 ? 1.2 : 0.8);
+				await wait(fx.suspenseMs);
+				suspense = false;
+			}
+			flipMs = reduced ? 260 : fx.flipMs;
 			flipped = true;
 			sfx.flip();
-			const level = currentLevel;
-			setTimeout(() => sfx.reveal(level), 320);
+			await wait(flipMs * REVEAL_AT);
+			revealEffects(card, tier);
+			busy = false;
 			return;
 		}
+		sfx.whoosh();
+		rays = null;
+		stamp = null;
 		if (index < cards.length - 1) {
 			index += 1;
 			flipped = false;
@@ -110,13 +199,82 @@
 		}
 	}
 
+	/**
+	 * Effets au moment où la carte se dévoile, de plus en plus forts avec la rareté.
+	 * @param {any} card
+	 * @param {number} tier
+	 */
+	function revealEffects(card, tier) {
+		const fx = fxFor(tier);
+		const color = rarityOf(card.rarity_id)?.color ?? '#ffffff';
+		sfx.reveal(tier);
+		const rect = currentEl?.getBoundingClientRect();
+		if (particles && rect && fx.burst) {
+			const x = rect.left + rect.width / 2;
+			const y = rect.top + rect.height / 2;
+			const colors = fx.rainbow
+				? RAINBOW
+				: tier >= 4
+					? [color, '#fff6d0', '#ffffff']
+					: [color, '#ffffff'];
+			particles.burst(x, y, {
+				count: fx.burst,
+				colors,
+				speed: [120, 260 + tier * 110],
+				size: [1.5, 3 + tier * 0.6],
+				life: [0.6, 1.2 + tier * 0.2]
+			});
+			if (fx.stars) {
+				particles.burst(x, y, {
+					count: Math.round(fx.burst / 3),
+					colors,
+					shape: 'star',
+					speed: [60, 300],
+					size: [3, 6],
+					life: [0.9, 1.8],
+					drag: 2.4
+				});
+			}
+			if (fx.streaks) {
+				particles.burst(x, y, {
+					count: 40,
+					colors,
+					shape: 'streak',
+					speed: [700, 1300],
+					size: [2, 4],
+					life: [0.4, 0.8],
+					drag: 3
+				});
+			}
+		}
+		if (tier >= 4) {
+			const key = Date.now();
+			const name = rarityOf(card.rarity_id)?.name ?? '';
+			rays = { color, rainbow: fx.rainbow };
+			flashFx = { key, color: fx.rainbow ? '#ffffff' : color };
+			banner = { key, text: name, color, tier };
+			stamp = { key, letter: name.charAt(0).toUpperCase(), color };
+			if (!prefersReducedMotion.current) {
+				shake = fx.shake;
+				setTimeout(() => (shake = 0), 700);
+			}
+		}
+	}
+
 	function revealAll() {
-		if (phase === 'reveal') phase = 'summary';
+		if (phase !== 'reveal' || busy) return;
+		rays = null;
+		stamp = null;
+		phase = 'summary';
 	}
 
 	function restart() {
 		phase = 'ready';
 		cards = [];
+		rays = null;
+		banner = null;
+		stamp = null;
+		particles?.clear();
 	}
 
 	function toggleSound() {
@@ -212,7 +370,15 @@
 		<div class="flash" out:fade={{ duration: 260 }}></div>
 	{/if}
 
-	<main class="stage">
+	<canvas class="fx-canvas" bind:this={canvas} aria-hidden="true"></canvas>
+	<div class="vignette" class:dark={suspense} aria-hidden="true"></div>
+	{#if flashFx}
+		{#key flashFx.key}
+			<div class="rflash" style:background={flashFx.color} aria-hidden="true"></div>
+		{/key}
+	{/if}
+
+	<main class="stage" class:shake1={shake === 1} class:shake2={shake === 2}>
 		{#if phase === 'ready' || phase === 'charging' || phase === 'torn'}
 			<section class="opening">
 				<BoosterPack
@@ -237,7 +403,11 @@
 						</span>
 					</button>
 					{#if topOdds}
-						<p class="odds mono">{topOdds.name} : {topOdds.pct} % de chance par carte</p>
+						<p class="odds mono">
+							{topOdds.name} : {topOdds.pct} % par carte{game.pityLeft
+								? ` · garantie dans ${game.pityLeft} booster${game.pityLeft > 1 ? 's' : ''} au plus`
+								: ''}
+						</p>
 					{/if}
 					{#if error}<p class="error" role="alert">{error}</p>{/if}
 				</div>
@@ -245,25 +415,63 @@
 		{:else if phase === 'reveal' && current}
 			<section class="reveal">
 				<div class="slot-card" role="presentation" onpointerdown={swipeDown} onpointerup={swipeUp}>
+					{#if halo}
+						<div
+							class="halo"
+							class:rainbow={halo.rainbow}
+							style:--hc={halo.color}
+							style:--hi={0.22 + halo.tier * 0.12}
+							aria-hidden="true"
+						></div>
+					{/if}
+					<div
+						class="rays"
+						class:on={!!rays}
+						class:rainbow={rays?.rainbow}
+						style:--rc={rays?.color ?? '#ffffff'}
+						aria-hidden="true"
+					></div>
 					{#key index}
 						<div
 							class="current"
+							bind:this={currentEl}
 							in:dealIn={{ first: index === 0, duration: index === 0 ? 550 : 420 }}
 							out:swipeOut
 						>
-							<Card
-								card={current}
-								size="lg"
-								faceDown={!flipped}
-								glow={!flipped && currentLevel > 0}
-								aura={flipped}
-								onclick={cardClick}
-							/>
+							<div
+								class="shake"
+								class:tremble={!flipped && currentFx.tremble && !suspense}
+								class:quake={suspense}
+							>
+								<Card
+									card={current}
+									size="lg"
+									faceDown={!flipped}
+									glow={!flipped && currentFx.tease}
+									aura={flipped}
+									{flipMs}
+									onclick={cardClick}
+								/>
+							</div>
 							{#if flipped && current.is_new}
 								<span class="new" in:scale={{ duration: 280, start: 1.7 }}>Nouvelle</span>
 							{/if}
+							{#if stamp && flipped}
+								{#key stamp.key}
+									<span class="stamp" style:--sc={stamp.color} aria-hidden="true"
+										>{stamp.letter}</span
+									>
+								{/key}
+							{/if}
 						</div>
 					{/key}
+					{#if banner}
+						{#key banner.key}
+							<div class="banner t{banner.tier}" style:--bc={banner.color} aria-hidden="true">
+								<span>{banner.text}</span>
+							</div>
+						{/key}
+					{/if}
 				</div>
 
 				<div class="caption">
@@ -733,6 +941,315 @@
 		gap: 10px;
 	}
 
+	/* ---------- Mise en scène des raretés ---------- */
+	.fx-canvas {
+		position: fixed;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		z-index: 6;
+		pointer-events: none;
+	}
+	.vignette {
+		position: fixed;
+		inset: 0;
+		z-index: 1;
+		pointer-events: none;
+		background: radial-gradient(ellipse at 50% 45%, transparent 25%, rgb(0 0 0 / 82%) 75%);
+		opacity: 0;
+		transition: opacity 0.35s ease;
+	}
+	.vignette.dark {
+		opacity: 1;
+	}
+	.rflash {
+		position: fixed;
+		inset: 0;
+		z-index: 7;
+		pointer-events: none;
+		mix-blend-mode: screen;
+		animation: rflash 0.7s ease-out forwards;
+	}
+	.stage.shake1 {
+		animation: cam1 0.55s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+	}
+	.stage.shake2 {
+		animation: cam2 0.75s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+	}
+	.slot-card {
+		position: relative;
+	}
+	.halo {
+		position: absolute;
+		inset: -22%;
+		z-index: -1;
+		border-radius: 50%;
+		pointer-events: none;
+		background: radial-gradient(
+			closest-side,
+			color-mix(in srgb, var(--hc) calc(var(--hi) * 100%), transparent),
+			transparent 70%
+		);
+		filter: blur(6px);
+		animation: halo 2.4s ease-in-out infinite;
+	}
+	.halo.rainbow {
+		background:
+			radial-gradient(closest-side, rgb(255 255 255 / 55%), transparent 70%),
+			conic-gradient(#ff4d6d, #f5c518, #3fbf7f, #4dd6ff, #b072ff, #ff4d6d);
+		mask: radial-gradient(closest-side, #000 30%, transparent 72%);
+		animation:
+			halo 2.4s ease-in-out infinite,
+			spin 4s linear infinite;
+	}
+	.rays {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: 190%;
+		aspect-ratio: 1;
+		z-index: -1;
+		pointer-events: none;
+		border-radius: 50%;
+		background: repeating-conic-gradient(
+			from 0deg,
+			color-mix(in srgb, var(--rc) 55%, transparent) 0deg 6deg,
+			transparent 6deg 18deg
+		);
+		mask: radial-gradient(closest-side, #000 18%, transparent 70%);
+		translate: -50% -50%;
+		opacity: 0;
+		transition: opacity 0.5s ease;
+	}
+	.rays.on {
+		opacity: 1;
+		animation:
+			spin 60s linear infinite,
+			breathe 2.8s ease-in-out infinite alternate;
+	}
+	.rays.rainbow.on {
+		background: repeating-conic-gradient(
+			from 0deg,
+			#ff4d6d 0deg 5deg,
+			transparent 5deg 12deg,
+			#f5c518 12deg 17deg,
+			transparent 17deg 24deg,
+			#4dd6ff 24deg 29deg,
+			transparent 29deg 36deg,
+			#b072ff 36deg 41deg,
+			transparent 41deg 48deg
+		);
+		animation:
+			spin 18s linear infinite,
+			breathe 2.8s ease-in-out infinite alternate;
+	}
+	.shake.tremble {
+		animation: tremble 1.8s ease-in-out infinite;
+	}
+	.shake.quake {
+		animation: quake 0.12s linear infinite;
+	}
+	.stamp {
+		position: absolute;
+		right: -14px;
+		top: 18%;
+		z-index: 3;
+		width: 58px;
+		height: 58px;
+		display: grid;
+		place-items: center;
+		border-radius: 50%;
+		font-family: var(--disp);
+		font-weight: 800;
+		font-size: 1.6rem;
+		color: #fff;
+		background: radial-gradient(
+			circle at 40% 35%,
+			color-mix(in srgb, var(--sc) 70%, #fff),
+			var(--sc)
+		);
+		box-shadow:
+			0 0 0 3px rgb(255 255 255 / 85%),
+			0 0 0 5px var(--sc),
+			0 8px 22px rgb(0 0 0 / 45%),
+			0 0 30px var(--sc);
+		rotate: -8deg;
+		animation: stamp 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) 0.15s both;
+	}
+	.banner {
+		position: absolute;
+		left: 50%;
+		top: 46%;
+		z-index: 4;
+		width: 150vw;
+		translate: -50% -50%;
+		padding: 14px 0;
+		text-align: center;
+		pointer-events: none;
+		background: linear-gradient(
+			90deg,
+			transparent,
+			color-mix(in srgb, var(--bc) 55%, rgb(10 9 14 / 70%)) 30%,
+			color-mix(in srgb, var(--bc) 55%, rgb(10 9 14 / 70%)) 70%,
+			transparent
+		);
+		animation: band 2s ease forwards;
+	}
+	.banner span {
+		display: inline-block;
+		font-family: var(--disp);
+		font-weight: 800;
+		font-size: clamp(1.8rem, 6vw, 3rem);
+		letter-spacing: 0.2em;
+		text-transform: uppercase;
+		color: #fff;
+		text-shadow:
+			0 0 18px var(--bc),
+			0 4px 14px rgb(0 0 0 / 50%);
+		animation: banner 2s cubic-bezier(0.2, 0.9, 0.3, 1.1) forwards;
+	}
+	.banner.t5 span {
+		background: linear-gradient(90deg, #ff4d6d, #f5c518, #3fbf7f, #4dd6ff, #b072ff);
+		background-clip: text;
+		-webkit-background-clip: text;
+		color: transparent;
+		/* L'ombre de texte se verrait à travers le dégradé : on ombre le bloc à la place. */
+		text-shadow: none;
+		filter: drop-shadow(0 2px 4px rgb(0 0 0 / 70%)) drop-shadow(0 0 12px rgb(255 255 255 / 35%));
+	}
+
+	@keyframes rflash {
+		from {
+			opacity: 0.45;
+		}
+		to {
+			opacity: 0;
+		}
+	}
+	@keyframes cam1 {
+		10%,
+		90% {
+			transform: translate(-2px, 1px);
+		}
+		25%,
+		75% {
+			transform: translate(5px, -3px);
+		}
+		40%,
+		60% {
+			transform: translate(-7px, 2px);
+		}
+		50% {
+			transform: translate(6px, 4px);
+		}
+	}
+	@keyframes cam2 {
+		10%,
+		90% {
+			transform: translate(-4px, 2px) rotate(-0.3deg);
+		}
+		25%,
+		75% {
+			transform: translate(9px, -6px) rotate(0.4deg);
+		}
+		40%,
+		60% {
+			transform: translate(-12px, 5px) rotate(-0.5deg);
+		}
+		50% {
+			transform: translate(10px, 8px) scale(1.01);
+		}
+	}
+	@keyframes halo {
+		50% {
+			scale: 1.08;
+		}
+	}
+	@keyframes spin {
+		to {
+			rotate: 360deg;
+		}
+	}
+	@keyframes breathe {
+		from {
+			opacity: 0.55;
+			scale: 0.94;
+		}
+		to {
+			opacity: 0.95;
+			scale: 1.05;
+		}
+	}
+	@keyframes tremble {
+		0%,
+		70%,
+		100% {
+			transform: none;
+		}
+		74% {
+			transform: rotate(-2.5deg) translateX(-3px);
+		}
+		78% {
+			transform: rotate(2.5deg) translateX(3px);
+		}
+		82% {
+			transform: rotate(-1.5deg);
+		}
+		86% {
+			transform: rotate(1deg);
+		}
+	}
+	@keyframes quake {
+		0% {
+			transform: translate(-3px, 1px) rotate(-1deg) scale(1.03);
+		}
+		50% {
+			transform: translate(3px, -2px) rotate(1deg) scale(1.04);
+		}
+		100% {
+			transform: translate(-2px, 2px) rotate(-0.5deg) scale(1.03);
+		}
+	}
+	@keyframes stamp {
+		from {
+			opacity: 0;
+			rotate: 20deg;
+			scale: 3;
+		}
+	}
+	@keyframes band {
+		0% {
+			opacity: 0;
+			transform: scaleY(0.2);
+		}
+		12%,
+		82% {
+			opacity: 1;
+			transform: scaleY(1);
+		}
+		100% {
+			opacity: 0;
+			transform: scaleY(0.9);
+		}
+	}
+	@keyframes banner {
+		0% {
+			opacity: 0;
+			transform: scale(2.4);
+		}
+		18% {
+			opacity: 1;
+			transform: scale(1);
+		}
+		80% {
+			opacity: 1;
+		}
+		100% {
+			opacity: 0;
+			transform: scale(0.96) translateY(-16px);
+		}
+	}
+
 	@keyframes twinkle {
 		to {
 			opacity: 0.55;
@@ -753,7 +1270,13 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.sky {
+		.sky,
+		.halo,
+		.rays.on,
+		.shake.tremble,
+		.shake.quake,
+		.stage.shake1,
+		.stage.shake2 {
 			animation: none;
 		}
 		.stage {

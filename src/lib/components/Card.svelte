@@ -10,7 +10,7 @@
 	 *     stat_1?: number | null, stat_2?: number | null
 	 *   },
 	 *   faceDown?: boolean, interactive?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg',
-	 *   glow?: boolean, aura?: boolean, onclick?: () => void
+	 *   glow?: boolean, aura?: boolean, flipMs?: number, onclick?: () => void
 	 * }}
 	 */
 	let {
@@ -20,6 +20,7 @@
 		size = 'md',
 		glow = false,
 		aura = false,
+		flipMs = 750,
 		onclick
 	} = $props();
 
@@ -59,6 +60,7 @@
 	class:face-down={faceDown}
 	style:--rc={rarity?.color ?? '#b5b1bb'}
 	style:--level={level}
+	style:--flip-ms="{flipMs}ms"
 	style:--rx="{tilt.current.x}deg"
 	style:--ry="{tilt.current.y}deg"
 	style:--mx="{tilt.current.mx}%"
@@ -153,7 +155,7 @@
 		transform-style: preserve-3d;
 	}
 	.flipper {
-		transition: transform 0.75s cubic-bezier(0.2, 0.9, 0.25, 1.05);
+		transition: transform var(--flip-ms, 0.75s) cubic-bezier(0.2, 0.9, 0.25, 1.05);
 	}
 	.face-down .flipper {
 		transform: rotateY(180deg);

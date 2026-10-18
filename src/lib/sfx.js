@@ -89,14 +89,58 @@ function noise(duration, { from = 6000, to = 900, peak = 0.2 } = {}) {
 	src.start(start);
 }
 
+/**
+ * Grondement grave (bruit filtré en passe-bas).
+ * @param {number} duration
+ * @param {number} peak
+ */
+function rumbleNoise(duration, peak) {
+	const a = audio();
+	if (!a) return;
+	const start = a.currentTime;
+	const buffer = a.createBuffer(1, Math.ceil(a.sampleRate * duration), a.sampleRate);
+	const data = buffer.getChannelData(0);
+	for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+	const src = a.createBufferSource();
+	src.buffer = buffer;
+	const filter = a.createBiquadFilter();
+	filter.type = 'lowpass';
+	filter.frequency.value = 140;
+	const gain = a.createGain();
+	gain.gain.setValueAtTime(0.0001, start);
+	gain.gain.exponentialRampToValueAtTime(peak, start + duration * 0.7);
+	gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+	src.connect(filter).connect(gain).connect(a.destination);
+	src.start(start);
+}
+
 export const sfx = {
 	charge: () => tone(110, 0.9, { type: 'sawtooth', to: 330, peak: 0.04 }),
 	tear: () => noise(0.4),
 	flip: () => tone(420, 0.14, { type: 'triangle', to: 880, peak: 0.07 }),
-	/** Accord plus riche pour les raretés hautes. @param {number} level */
-	reveal: (level) => {
-		const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
-		const count = Math.min(level, notes.length - 1) + 1;
-		for (let i = 0; i < count; i++) tone(notes[i], 0.5, { delay: i * 0.07, peak: 0.08 });
+	/** Souffle quand une carte part. */
+	whoosh: () => noise(0.22, { from: 2400, to: 500, peak: 0.07 }),
+	/** Tension qui monte avant une carte très rare. @param {number} intensity 0,8 à 1,2 */
+	riser: (intensity) => {
+		tone(180, 0.75 * intensity, { type: 'sawtooth', to: 700 * intensity, peak: 0.035 });
+		tone(360, 0.75 * intensity, { type: 'triangle', to: 1400 * intensity, peak: 0.03 });
+	},
+	/** Grondement sous le suspense. @param {number} intensity */
+	rumble: (intensity) => rumbleNoise(0.8 * intensity, 0.25 * intensity),
+	/** Accord de révélation : plus de notes et des scintillements pour les niveaux hauts. @param {number} tier 0 à 5 */
+	reveal: (tier) => {
+		const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+		const count = Math.min(tier, notes.length - 1) + 1;
+		for (let i = 0; i < count; i++) tone(notes[i], 0.6, { delay: i * 0.07, peak: 0.08 });
+		if (tier >= 4) {
+			tone(130.81, 1.4, { type: 'triangle', peak: 0.12 });
+			for (let i = 0; i < (tier >= 5 ? 10 : 6); i++) {
+				tone(2093 + Math.random() * 1500, 0.18, {
+					type: 'sine',
+					delay: 0.3 + i * 0.06,
+					peak: 0.03
+				});
+			}
+		}
 	}
 };

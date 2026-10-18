@@ -2,10 +2,11 @@
 -- Les raretés et cartes ci-dessous sont des exemples fictifs, à remplacer par les vraies.
 
 insert into public.rarities (id, name, color, drop_weight, sort_order) values
-  ('commune', 'Commune', '#b5b1bb', 60, 1),
+  ('commune', 'Commune', '#b5b1bb', 58.5, 1),
   ('rare', 'Rare', '#4d9bff', 28, 2),
   ('epique', 'Épique', '#b072ff', 10, 3),
-  ('legendaire', 'Légendaire', '#f5c518', 2, 4);
+  ('legendaire', 'Légendaire', '#f5c518', 3, 4),
+  ('mythique', 'Mythique', '#ff3d6a', 0.5, 5);
 
 insert into public.cards (name, subtitle, rarity_id) values
   ('Carte exemple 01', 'Cohorte test', 'commune'),
@@ -18,7 +19,8 @@ insert into public.cards (name, subtitle, rarity_id) values
   ('Carte exemple 08', 'Cohorte test', 'rare'),
   ('Carte exemple 09', 'Cohorte test', 'epique'),
   ('Carte exemple 10', 'Cohorte test', 'epique'),
-  ('Carte exemple 11', 'Cohorte test', 'legendaire');
+  ('Carte exemple 11', 'Cohorte test', 'legendaire'),
+  ('Carte exemple 12', 'Cohorte test', 'mythique');
 
 -- Comptes de test locaux (connexion par mot de passe, formulaire visible seulement en développement).
 -- Mot de passe commun des comptes de test : wdulmdI-uh5nTJdB

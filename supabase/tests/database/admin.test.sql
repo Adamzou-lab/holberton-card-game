@@ -34,7 +34,7 @@ select throws_ok(
 update public.rarities set drop_weight = 1000 where id = 'legendaire';
 update public.game_settings set stat_labels = array['X', 'Y'];
 reset role;
-select is((select drop_weight from public.rarities where id = 'legendaire'), 2::numeric,
+select is((select drop_weight from public.rarities where id = 'legendaire'), 3::numeric,
   'un joueur ne peut pas modifier les raretés');
 select is((select stat_labels from public.game_settings), array['POW', 'AURA'],
   'un joueur ne peut pas renommer les stats');

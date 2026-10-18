@@ -117,7 +117,7 @@ export async function deleteRarity(id) {
 }
 
 /**
- * @param {{ booster_size: number, cooldown_hours: number, max_trade_items: number, stat_labels: string[] }} s
+ * @param {{ booster_size: number, cooldown_hours: number, max_trade_items: number, stat_labels: string[], pity_threshold: number }} s
  */
 export async function saveSettings(s) {
 	check(
@@ -127,6 +127,7 @@ export async function saveSettings(s) {
 				booster_size: s.booster_size,
 				booster_cooldown: `${s.cooldown_hours} hours`,
 				max_trade_items: s.max_trade_items,
+				pity_threshold: s.pity_threshold,
 				stat_labels: s.stat_labels.map((l) => l.trim().toUpperCase())
 			})
 			.eq('id', true)
