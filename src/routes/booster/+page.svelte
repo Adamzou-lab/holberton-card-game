@@ -6,6 +6,7 @@
 	import { useServerClock } from '#lib/clock.svelte.js';
 	import { formatCountdown, initials, sortForReveal } from '#lib/format.js';
 	import { prefersReducedMotion } from 'svelte/motion';
+	import { markNewCharacters } from '#lib/characters.js';
 	import { game, openBooster, rarityLevel, rarityOf, withImageUrls } from '#lib/game.svelte.js';
 	import { Particles } from '#lib/particles.js';
 	import { REVEAL_AT, fxFor, tierOf } from '#lib/rarity-fx.js';
@@ -128,7 +129,7 @@
 		try {
 			// La montée en tension dure au moins 1,1 s, même si le serveur répond plus vite.
 			const [drawn] = await Promise.all([openBooster(), wait(1100)]);
-			cards = await withImageUrls(sortForReveal(drawn, game.rarities));
+			cards = await withImageUrls(markNewCharacters(sortForReveal(drawn, game.rarities)));
 		} catch (e) {
 			phase = 'ready';
 			const hint = /** @type {any} */ (e)?.hint;
@@ -453,8 +454,12 @@
 									onclick={cardClick}
 								/>
 							</div>
-							{#if flipped && current.is_new}
-								<span class="new" in:scale={{ duration: 280, start: 1.7 }}>Nouvelle</span>
+							{#if flipped && current.is_new_character}
+								<span class="new char" in:scale={{ duration: 280, start: 1.7 }}
+									>Nouveau personnage</span
+								>
+							{:else if flipped && current.is_new}
+								<span class="new" in:scale={{ duration: 280, start: 1.7 }}>Nouvelle version</span>
 							{/if}
 							{#if stamp && flipped}
 								{#key stamp.key}
@@ -481,6 +486,7 @@
 								{rarityOf(current.rarity_id)?.name}
 							</p>
 							<h1 class="cap-name">{current.name}</h1>
+							{#if current.title}<p class="cap-title">{current.title}</p>{/if}
 							{#if current.subtitle}<p class="cap-sub">{current.subtitle}</p>{/if}
 						</div>
 					{/if}
@@ -527,7 +533,11 @@
 							in:fly={{ y: 120, delay: 80 + i * 90, duration: 480, easing: cubicOut }}
 						>
 							<Card card={f.card} size="sm" aura={f.d === 0} />
-							{#if f.card.is_new}<span class="new small">Nouvelle</span>{/if}
+							{#if f.card.is_new_character}
+								<span class="new small char">Nouveau personnage</span>
+							{:else if f.card.is_new}
+								<span class="new small">Nouvelle version</span>
+							{/if}
 						</div>
 					{/each}
 				</div>
@@ -816,6 +826,16 @@
 		font-size: 0.45rem;
 		padding: 4px 10px;
 	}
+	.new {
+		white-space: nowrap;
+	}
+	.new.char {
+		background: var(--acc);
+		color: #fff;
+		box-shadow:
+			0 6px 18px rgb(0 0 0 / 45%),
+			0 0 18px color-mix(in srgb, var(--acc) 60%, transparent);
+	}
 	.caption {
 		min-height: 86px;
 		text-align: center;
@@ -830,6 +850,11 @@
 	.cap-name {
 		margin: 2px 0;
 		font-size: clamp(1.5rem, 4vw, 2rem);
+	}
+	.cap-title {
+		margin: 0 0 2px;
+		font-weight: 700;
+		color: #fff;
 	}
 	.cap-sub {
 		margin: 0;

@@ -65,3 +65,11 @@ export function timeAgo(date, now = Date.now()) {
 	if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
 	return `il y a ${Math.floor(s / 86400)} j`;
 }
+
+/**
+ * « de » élidé devant une voyelle : « d'Adam », « de Noham ».
+ * @param {string} name
+ */
+export function deName(name) {
+	return /^[aeiouyàâäéèêëîïôöùûü]/i.test(name.trim()) ? `d'${name.trim()}` : `de ${name.trim()}`;
+}

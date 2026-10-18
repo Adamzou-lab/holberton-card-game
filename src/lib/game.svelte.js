@@ -3,11 +3,13 @@ import { supabase } from './supabase.js';
 /**
  * @typedef {{ id: string, username: string, nickname: string, avatar_url: string | null, is_admin: boolean }} Profile
  * @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} Rarity
+ * @typedef {{ id: string, name: string, sort_order: number }} Category
  * @typedef {{
  *   ready: boolean,
  *   session: import('@supabase/supabase-js').Session | null,
  *   profile: Profile | null,
  *   rarities: Rarity[],
+ *   categories: Category[],
  *   statLabels: string[],
  *   maxTradeItems: number,
  *   pendingTrades: number,
@@ -26,6 +28,8 @@ export const game = $state({
 	session: null,
 	profile: null,
 	rarities: [],
+	/** Catégories de personnages (étudiant, staff, invité). */
+	categories: [],
 	statLabels: ['POW', 'AURA'],
 	maxTradeItems: 10,
 	/** Offres d'échange reçues en attente (pastille de la barre). */
@@ -69,13 +73,15 @@ async function refresh() {
 	game.ready = true;
 }
 
-/** Raretés et noms des stats, à recharger après une modification dans l'administration. */
+/** Raretés, catégories et noms des stats, à recharger après une modification dans l'administration. */
 export async function refreshCatalog() {
-	const [rarities, settings] = await Promise.all([
+	const [rarities, categories, settings] = await Promise.all([
 		supabase.from('rarities').select('*').order('sort_order'),
+		supabase.from('character_categories').select('*').order('sort_order'),
 		supabase.from('game_settings').select('stat_labels, max_trade_items').single()
 	]);
 	game.rarities = rarities.data ?? [];
+	game.categories = categories.data ?? [];
 	if (settings.data?.stat_labels) game.statLabels = settings.data.stat_labels;
 	if (settings.data?.max_trade_items) game.maxTradeItems = settings.data.max_trade_items;
 }
@@ -147,19 +153,25 @@ export function signOut() {
 	return supabase.auth.signOut();
 }
 
+/**
+ * @typedef {{
+ *   user_card_id: string, card_id: string, character_id: string, name: string, title: string | null,
+ *   subtitle: string | null, rarity_id: string, image_path: string | null,
+ *   stat_1: number | null, stat_2: number | null, is_new: boolean, is_new_character: boolean
+ * }} DrawnCard
+ */
+
+/** @returns {Promise<DrawnCard[]>} */
 export async function openBooster() {
 	const { data, error } = await supabase.rpc('open_booster');
 	await refreshBoosterStatus();
 	if (error) throw error;
-	// Le tirage ne renvoie pas les stats : on les ajoute en une requête.
-	const ids = [...new Set(data.map((/** @type {any} */ c) => c.card_id))];
-	const { data: details } = await supabase.from('cards').select('id, stat_1, stat_2').in('id', ids);
-	const byId = new Map((details ?? []).map((d) => [d.id, d]));
-	return data.map((/** @type {any} */ c) => ({
-		...c,
-		stat_1: byId.get(c.card_id)?.stat_1 ?? null,
-		stat_2: byId.get(c.card_id)?.stat_2 ?? null
-	}));
+	return data;
+}
+
+/** @param {string} id */
+export function categoryOf(id) {
+	return game.categories.find((c) => c.id === id);
 }
 
 /** @param {string} id */

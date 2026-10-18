@@ -5,25 +5,34 @@
 	import {
 		activateCards,
 		deleteCard,
+		deleteCharacter,
 		deleteRarity,
 		loadAdminData,
 		saveCard,
+		saveCategories,
+		saveCharacter,
 		saveRarities,
 		saveSettings
 	} from '#lib/admin-api.js';
 	import { dropChances, intervalToHours, nameFromFilename, slugify } from '#lib/admin.js';
+	import { findCharacterByName, firstFreeRarity, groupByCharacter } from '#lib/characters.js';
 	import { game, refreshBoosterStatus, withImageUrls } from '#lib/game.svelte.js';
+	import { deName } from '#lib/format.js';
 	import { autoCropFile } from '#lib/photo.js';
 
 	/** @typedef {import('#lib/admin-api.js').CardRow} CardRow */
+	/** @typedef {import('#lib/admin-api.js').CharacterRow & { id: string }} Character */
+	/** @typedef {import('#lib/admin-api.js').CategoryRow} CategoryRow */
 	/** @typedef {{ id: string, name: string, color: string, drop_weight: number, sort_order: number }} RarityRow */
 
-	let tab = $state(/** @type {'cards' | 'rarities' | 'settings'} */ ('cards'));
+	let tab = $state(/** @type {'characters' | 'rarities' | 'settings'} */ ('characters'));
 	let loading = $state(true);
 	let error = $state('');
 	let notice = $state('');
 
 	let cards = $state(/** @type {(CardRow & { id: string })[]} */ ([]));
+	let characters = $state(/** @type {Character[]} */ ([]));
+	let categoryRows = $state(/** @type {CategoryRow[]} */ ([]));
 	let copies = $state(/** @type {Map<string, number>} */ (new Map()));
 	let urls = $state(/** @type {Map<string, string>} */ (new Map()));
 	let rarityRows = $state(/** @type {RarityRow[]} */ ([]));
@@ -46,10 +55,14 @@
 	let saving = $state(false);
 	let formError = $state('');
 
+	let person = $state(/** @type {import('#lib/admin-api.js').CharacterRow | null} */ (null));
+	let personError = $state('');
+
 	let importing = $state(
 		/** @type {{ done: number, total: number, errors: string[] } | null} */ (null)
 	);
 	let newRarity = $state({ name: '', color: '#4d9bff', drop_weight: 10 });
+	let newCategory = $state('');
 
 	const isAdmin = $derived(game.profile?.is_admin === true);
 
@@ -58,6 +71,8 @@
 		try {
 			const data = await loadAdminData();
 			cards = data.cards;
+			characters = data.characters;
+			categoryRows = data.categories.map((c) => ({ ...c }));
 			copies = data.copies;
 			rarityRows = data.rarities.map((/** @type {RarityRow} */ r) => ({ ...r }));
 			form = {
@@ -87,7 +102,12 @@
 		if (isAdmin) load();
 	});
 
-	// ---------- Cartes ----------
+	/** @param {string} id */
+	const categoryName = (id) => categoryRows.find((c) => c.id === id)?.name ?? id;
+	/** @param {string} id */
+	const characterOf = (id) => characters.find((c) => c.id === id);
+
+	// ---------- Personnages et cartes ----------
 	const activeCounts = $derived.by(() => {
 		const m = new Map();
 		for (const c of cards) if (c.is_active) m.set(c.rarity_id, (m.get(c.rarity_id) ?? 0) + 1);
@@ -100,22 +120,40 @@
 	});
 	const chances = $derived(dropChances(rarityRows, activeCounts));
 	const drafts = $derived(cards.filter((c) => !c.is_active));
+	const groups = $derived(groupByCharacter(characters, cards, rarityRows, categoryRows));
 	const shown = $derived.by(() => {
 		const q = search.trim().toLocaleLowerCase('fr');
-		return cards.filter((c) => {
-			if (filter === 'active' && !c.is_active) return false;
-			if (filter === 'drafts' && c.is_active) return false;
-			if (filter.startsWith('r:') && c.rarity_id !== filter.slice(2)) return false;
-			return !q || `${c.name} ${c.subtitle ?? ''}`.toLocaleLowerCase('fr').includes(q);
+		return groups.filter(({ character, versions }) => {
+			if (filter === 'drafts' && !versions.some((v) => !v.is_active)) return false;
+			if (filter === 'empty' && versions.length) return false;
+			if (filter.startsWith('c:') && character.category_id !== filter.slice(2)) return false;
+			if (!q) return true;
+			const text = [character.name, character.promo, ...versions.map((v) => v.title)].join(' ');
+			return text.toLocaleLowerCase('fr').includes(q);
 		});
 	});
 
-	const previewCard = $derived(
-		editing && {
-			...editing,
-			image_url: photoPreview ?? (photoSrc ? null : urls.get(editing.image_path ?? ''))
-		}
+	/** Raretés déjà prises par les autres versions du personnage en cours d'édition. */
+	const takenRarities = $derived(
+		new Set(
+			editing
+				? cards
+						.filter((c) => c.character_id === editing?.character_id && c.id !== editing?.id)
+						.map((c) => c.rarity_id)
+				: []
+		)
 	);
+
+	const previewCard = $derived.by(() => {
+		if (!editing) return null;
+		const owner = characterOf(editing.character_id);
+		return {
+			...editing,
+			name: owner?.name ?? editing.name,
+			subtitle: owner ? owner.promo || categoryName(owner.category_id) : editing.subtitle,
+			image_url: photoPreview ?? (photoSrc ? null : urls.get(editing.image_path ?? ''))
+		};
+	});
 
 	function resetPhoto() {
 		if (photoSrc) URL.revokeObjectURL(photoSrc);
@@ -125,14 +163,29 @@
 		formError = '';
 	}
 
-	/** @param {string} [rarityId] */
-	function newCard(rarityId) {
+	/**
+	 * @param {Character} character
+	 * @param {string | null} [rarityId]
+	 */
+	function newCard(character, rarityId) {
+		const rarity =
+			rarityId ??
+			firstFreeRarity(
+				rarityRows,
+				cards.filter((c) => c.character_id === character.id).map((c) => c.rarity_id)
+			);
+		if (!rarity) {
+			notice = `${character.name} a déjà une carte dans chaque rareté.`;
+			return close();
+		}
 		resetPhoto();
 		editing = {
-			name: '',
-			subtitle: '',
+			character_id: character.id,
+			name: character.name,
+			title: '',
+			subtitle: null,
 			description: '',
-			rarity_id: rarityId ?? rarityRows[0]?.id ?? '',
+			rarity_id: rarity,
 			image_path: null,
 			is_active: true,
 			stat_1: null,
@@ -159,7 +212,6 @@
 		if (photoSrc) URL.revokeObjectURL(photoSrc);
 		photoSrc = URL.createObjectURL(file);
 		photoPreview = null;
-		if (!editing.name.trim()) editing.name = nameFromFilename(file.name);
 	}
 
 	/** Stats tirées au hasard, plus hautes pour les raretés élevées. */
@@ -181,14 +233,15 @@
 	/** @param {boolean} another */
 	async function save(another) {
 		if (!editing) return;
-		if (!editing.name.trim()) return (formError = 'Le nom est obligatoire.');
 		if (!editing.rarity_id) return (formError = 'Choisis une rareté.');
+		if (takenRarities.has(editing.rarity_id)) {
+			return (formError = 'Ce personnage a déjà une carte de cette rareté.');
+		}
 		if (!validStat(editing.stat_1) || !validStat(editing.stat_2)) {
 			return (formError = 'Les stats vont de 0 à 99.');
 		}
 		saving = true;
 		formError = '';
-		const keepRarity = editing.rarity_id;
 		try {
 			const photo = photoSrc && cropper ? await cropper.exportBlob() : null;
 			const saved = await saveCard(editing, photo);
@@ -196,8 +249,9 @@
 			if (idx >= 0) cards[idx] = saved;
 			else cards = [saved, ...cards];
 			await refreshUrls([saved]);
-			notice = `« ${saved.name} » enregistrée.`;
-			if (another) newCard(keepRarity);
+			notice = `Carte ${rarityRows.find((r) => r.id === saved.rarity_id)?.name ?? ''} ${deName(saved.name)} enregistrée.`;
+			const owner = characterOf(saved.character_id);
+			if (another && owner) newCard(owner);
 			else close();
 		} catch (e) {
 			formError = /** @type {Error} */ (e).message;
@@ -209,12 +263,14 @@
 	async function remove() {
 		if (!editing?.id) return;
 		const card = /** @type {CardRow & { id: string }} */ (editing);
-		if (!confirm(`Supprimer définitivement « ${card.name} » et sa photo ?`)) return;
+		const rarity = rarityRows.find((r) => r.id === card.rarity_id)?.name ?? '';
+		if (!confirm(`Supprimer définitivement la carte ${rarity} ${deName(card.name)} et sa photo ?`))
+			return;
 		saving = true;
 		try {
 			await deleteCard(card);
 			cards = cards.filter((c) => c.id !== card.id);
-			notice = `« ${card.name} » supprimée.`;
+			notice = `Carte ${rarity} ${deName(card.name)} supprimée.`;
 			close();
 		} catch (e) {
 			formError = /** @type {Error} */ (e).message;
@@ -223,21 +279,102 @@
 		}
 	}
 
+	// Fiche du personnage (nom, catégorie, promo).
+	/** @param {Character} [character] */
+	function editPerson(character) {
+		personError = '';
+		person = character
+			? { ...character }
+			: { name: '', category_id: categoryRows[0]?.id ?? 'etudiant', promo: '' };
+	}
+
+	async function savePerson() {
+		if (!person) return;
+		if (!person.name.trim()) return (personError = 'Le nom est obligatoire.');
+		saving = true;
+		personError = '';
+		try {
+			const saved = await saveCharacter(person);
+			const idx = characters.findIndex((c) => c.id === saved.id);
+			if (idx >= 0) {
+				characters[idx] = saved;
+				// La base recopie le nom et la promo sur ses cartes : on fait de même à l'écran.
+				const subtitle = saved.promo || categoryName(saved.category_id);
+				cards = cards.map((c) =>
+					c.character_id === saved.id ? { ...c, name: saved.name, subtitle } : c
+				);
+			} else {
+				characters = [...characters, saved];
+			}
+			notice = `${saved.name} enregistré.`;
+			person = null;
+		} catch (e) {
+			personError = /** @type {Error} */ (e).message;
+		} finally {
+			saving = false;
+		}
+	}
+
+	const personVersions = $derived(
+		person?.id ? cards.filter((c) => c.character_id === person?.id) : []
+	);
+	const personOwned = $derived(personVersions.some((c) => (copies.get(c.id) ?? 0) > 0));
+
+	async function removePerson() {
+		if (!person?.id) return;
+		const id = person.id;
+		const name = person.name;
+		const n = personVersions.length;
+		const detail = n ? ` et ses ${n} carte(s)` : '';
+		if (!confirm(`Supprimer définitivement ${name}${detail} ?`)) return;
+		saving = true;
+		try {
+			await deleteCharacter(id, personVersions);
+			cards = cards.filter((c) => c.character_id !== id);
+			characters = characters.filter((c) => c.id !== id);
+			notice = `${name} supprimé.`;
+			person = null;
+		} catch (e) {
+			personError = /** @type {Error} */ (e).message;
+		} finally {
+			saving = false;
+		}
+	}
+
+	// Import en lot : « adam.jpg » et « adam_2.jpg » donnent deux cartes d'Adam, dans les deux
+	// raretés libres les plus basses. Un personnage inconnu est créé dans la première catégorie.
 	async function bulkImport(/** @type {Event} */ e) {
 		const input = /** @type {HTMLInputElement} */ (e.currentTarget);
 		const files = [...(input.files ?? [])];
 		input.value = '';
 		if (!files.length) return;
-		const rarity = rarityRows[0]?.id;
-		if (!rarity) return (error = "Crée d'abord au moins une rareté.");
+		if (!rarityRows.length) return (error = "Crée d'abord au moins une rareté.");
 		importing = { done: 0, total: files.length, errors: [] };
 		const created = [];
 		for (const file of files) {
 			try {
+				const name = nameFromFilename(file.name) || 'Sans nom';
+				let owner = findCharacterByName(characters, name);
+				if (!owner) {
+					owner = await saveCharacter({
+						name,
+						category_id: categoryRows[0]?.id ?? 'etudiant',
+						promo: null
+					});
+					characters = [...characters, owner];
+				}
+				const ownerId = owner.id;
+				const rarity = firstFreeRarity(
+					rarityRows,
+					cards.filter((c) => c.character_id === ownerId).map((c) => c.rarity_id)
+				);
+				if (!rarity) throw new Error(`${owner.name} a déjà une carte dans chaque rareté`);
 				const photo = await autoCropFile(file);
 				const saved = await saveCard(
 					{
-						name: nameFromFilename(file.name) || 'Sans nom',
+						character_id: ownerId,
+						name: owner.name,
+						title: null,
 						subtitle: null,
 						description: null,
 						rarity_id: rarity,
@@ -341,8 +478,38 @@
 		}
 	}
 
+	// Catégories de personnages : renommables (une carte sans promo affiche sa catégorie).
+	async function persistCategories() {
+		error = '';
+		if (categoryRows.some((c) => !c.name.trim())) return (error = 'Chaque catégorie a un nom.');
+		try {
+			await saveCategories(
+				categoryRows.map((c, i) => ({ ...c, name: c.name.trim(), sort_order: i + 1 }))
+			);
+			// La base met à jour la ligne du bas des cartes concernées : on recharge.
+			await load();
+			notice = 'Catégories enregistrées.';
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
+	async function addCategory() {
+		const id = slugify(newCategory);
+		if (!id) return (error = 'Donne un nom à la catégorie.');
+		if (categoryRows.some((c) => c.id === id)) return (error = 'Cette catégorie existe déjà.');
+		categoryRows = [
+			...categoryRows,
+			{ id, name: newCategory.trim(), sort_order: categoryRows.length + 1 }
+		];
+		await persistCategories();
+		newCategory = '';
+	}
+
 	function onKey(/** @type {KeyboardEvent} */ e) {
-		if (e.key === 'Escape' && editing && !saving) close();
+		if (e.key !== 'Escape' || saving) return;
+		if (editing) close();
+		else if (person) person = null;
 	}
 </script>
 
@@ -363,16 +530,16 @@
 		<header class="head">
 			<div>
 				<p class="kicker mono">Administration</p>
-				<h1>Cartes et réglages</h1>
+				<h1>Personnages et réglages</h1>
 			</div>
 			<div class="tabs" role="tablist">
 				<button
 					role="tab"
-					aria-selected={tab === 'cards'}
-					class:on={tab === 'cards'}
-					onclick={() => (tab = 'cards')}
+					aria-selected={tab === 'characters'}
+					class:on={tab === 'characters'}
+					onclick={() => (tab = 'characters')}
 				>
-					Cartes <span class="mono">{cards.length}</span>
+					Personnages <span class="mono">{characters.length}</span>
 				</button>
 				<button
 					role="tab"
@@ -403,28 +570,26 @@
 
 		{#if loading}
 			<p class="muted">Chargement...</p>
-		{:else if tab === 'cards'}
+		{:else if tab === 'characters'}
 			<div class="toolbar">
 				<input
 					class="field search"
 					type="search"
-					placeholder="Rechercher un nom ou une promo"
+					placeholder="Rechercher un nom, une promo, un titre"
 					bind:value={search}
 				/>
-				<select class="field" bind:value={filter} aria-label="Filtrer les cartes">
-					<option value="all">Toutes</option>
-					<option value="active">En jeu</option>
-					<option value="drafts">Brouillons</option>
-					{#each rarityRows as r (r.id)}<option value="r:{r.id}">{r.name}</option>{/each}
+				<select class="field" bind:value={filter} aria-label="Filtrer les personnages">
+					<option value="all">Tous</option>
+					{#each categoryRows as c (c.id)}<option value="c:{c.id}">{c.name}</option>{/each}
+					<option value="drafts">Avec brouillons</option>
+					<option value="empty">Sans carte</option>
 				</select>
 				<div class="spacer"></div>
-				<label class="btn ghost file-btn">
+				<label class="btn ghost file-btn" title="adam.jpg, adam_2.jpg : deux cartes d'Adam">
 					Importer des photos
 					<input type="file" accept="image/*" multiple onchange={bulkImport} />
 				</label>
-				<button class="btn" onclick={() => newCard()} disabled={!rarityRows.length}
-					>Nouvelle carte</button
-				>
+				<button class="btn" onclick={() => editPerson()}>Nouveau personnage</button>
 			</div>
 
 			{#if importing && importing.done < importing.total}
@@ -447,25 +612,53 @@
 			{#if !rarityRows.length}
 				<p class="muted">Commence par créer tes raretés dans l'onglet « Raretés ».</p>
 			{:else if !shown.length}
-				<p class="muted">
-					Aucune carte ici. Crée ta première carte ou importe des photos d'étudiants.
-				</p>
+				<p class="muted">Aucun personnage ici.</p>
 			{:else}
-				<div class="grid">
-					{#each shown as card (card.id)}
-						<button class="tile" class:draft={!card.is_active} onclick={() => edit(card)}>
-							<Card
-								card={{ ...card, image_url: urls.get(card.image_path ?? '') }}
-								size="sm"
-								interactive={false}
-							/>
-							<span class="tile-meta">
-								<span class="pill mono" class:pill-draft={!card.is_active}>
-									{card.is_active ? 'en jeu' : 'brouillon'}
-								</span>
-								<span class="mono copies">{copies.get(card.id) ?? 0} ex.</span>
-							</span>
-						</button>
+				<div class="roster">
+					{#each shown as { character, versions } (character.id)}
+						<article class="person">
+							<header class="person-head">
+								<div>
+									<h2>{character.name}</h2>
+									<p class="mono person-meta">
+										<span class="cat">{categoryName(character.category_id)}</span>
+										{#if character.promo}<span>{character.promo}</span>{/if}
+										<span>{versions.length} / {rarityRows.length} cartes</span>
+									</p>
+								</div>
+								<button class="link" onclick={() => editPerson(character)}>modifier</button>
+							</header>
+							<div class="slots">
+								{#each rarityRows as r (r.id)}
+									{@const card = versions.find((v) => v.rarity_id === r.id)}
+									{#if card}
+										<button class="tile" class:draft={!card.is_active} onclick={() => edit(card)}>
+											<Card
+												card={{ ...card, image_url: urls.get(card.image_path ?? '') }}
+												size="sm"
+												interactive={false}
+											/>
+											<span class="tile-meta">
+												<span class="pill mono" class:pill-draft={!card.is_active}>
+													{card.is_active ? 'en jeu' : 'brouillon'}
+												</span>
+												<span class="mono copies">{copies.get(card.id) ?? 0} ex.</span>
+											</span>
+										</button>
+									{:else}
+										<button
+											class="slot-empty"
+											style:--rc={r.color}
+											onclick={() => newCard(character, r.id)}
+											aria-label="Créer la carte {r.name} {deName(character.name)}"
+										>
+											<span>+</span>
+											<small class="mono">{r.name}</small>
+										</button>
+									{/if}
+								{/each}
+							</div>
+						</article>
 					{/each}
 				</div>
 			{/if}
@@ -590,6 +783,31 @@
 				</label>
 				<button class="btn" onclick={persistSettings}>Enregistrer les réglages</button>
 			</div>
+
+			<div class="settings categories">
+				<h2>Catégories de personnages</h2>
+				<p class="muted small-text">
+					Une carte sans promo affiche la catégorie de son personnage sous son nom.
+				</p>
+				{#each categoryRows as c (c.id)}
+					<label>
+						<span class="mono"
+							>{characters.filter((p) => p.category_id === c.id).length} personnage(s)</span
+						>
+						<input class="field" maxlength="40" bind:value={c.name} />
+					</label>
+				{/each}
+				<button class="btn" onclick={persistCategories}>Enregistrer les catégories</button>
+				<div class="inline">
+					<input
+						class="field"
+						maxlength="40"
+						placeholder="Nouvelle catégorie"
+						bind:value={newCategory}
+					/>
+					<button class="btn ghost" onclick={addCategory}>Ajouter</button>
+				</div>
+			</div>
 		{/if}
 	</section>
 {/if}
@@ -604,28 +822,26 @@
 			in:scale={{ duration: 200, start: 0.96 }}
 		>
 			<header class="editor-head">
-				<h2>{editing.id ? 'Modifier la carte' : 'Nouvelle carte'}</h2>
+				<h2>
+					{editing.id ? 'Modifier la carte' : 'Nouvelle carte'}
+					{deName(previewCard.name)}
+				</h2>
 				<button class="link" onclick={close} disabled={saving}>fermer</button>
 			</header>
 
 			<div class="editor-body">
 				<div class="col form">
+					<p class="owner">
+						<strong>{previewCard.name}</strong>
+						<span class="mono">{previewCard.subtitle}</span>
+					</p>
 					<label>
-						<span>Nom de la carte</span>
+						<span>Titre de la carte</span>
 						<input
 							class="field"
-							maxlength="80"
-							bind:value={editing.name}
-							placeholder="Prénom Nom"
-						/>
-					</label>
-					<label>
-						<span>Promo ou sous-titre</span>
-						<input
-							class="field"
-							maxlength="120"
-							bind:value={editing.subtitle}
-							placeholder="Cohorte C24 · Toulouse"
+							maxlength="60"
+							bind:value={editing.title}
+							placeholder="Debug Master"
 						/>
 					</label>
 
@@ -637,8 +853,16 @@
 									class="rarity-opt"
 									style:--rc={r.color}
 									class:on={editing.rarity_id === r.id}
+									class:taken={takenRarities.has(r.id)}
+									title={takenRarities.has(r.id) ? 'Ce personnage a déjà cette carte' : ''}
 								>
-									<input type="radio" name="rarity" value={r.id} bind:group={editing.rarity_id} />
+									<input
+										type="radio"
+										name="rarity"
+										value={r.id}
+										bind:group={editing.rarity_id}
+										disabled={takenRarities.has(r.id)}
+									/>
 									<i></i>{r.name}
 								</label>
 							{/each}
@@ -736,10 +960,70 @@
 				<div class="spacer"></div>
 				{#if !editing.id}
 					<button class="btn ghost" onclick={() => save(true)} disabled={saving}
-						>Enregistrer et en créer une autre</button
+						>Enregistrer et créer sa carte suivante</button
 					>
 				{/if}
 				<button class="btn" onclick={() => save(false)} disabled={saving}>
+					{saving ? 'Enregistrement...' : 'Enregistrer'}
+				</button>
+			</footer>
+		</div>
+	</div>
+{/if}
+
+{#if person}
+	<div class="overlay" transition:fade={{ duration: 150 }}>
+		<div
+			class="editor person-editor"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Fiche du personnage"
+			in:scale={{ duration: 200, start: 0.96 }}
+		>
+			<header class="editor-head">
+				<h2>{person.id ? 'Modifier le personnage' : 'Nouveau personnage'}</h2>
+				<button class="link" onclick={() => (person = null)} disabled={saving}>fermer</button>
+			</header>
+			<div class="col form">
+				<label>
+					<span>Nom</span>
+					<input class="field" maxlength="80" bind:value={person.name} placeholder="Prénom" />
+				</label>
+				<label>
+					<span>Catégorie</span>
+					<select class="field" bind:value={person.category_id}>
+						{#each categoryRows as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+					</select>
+				</label>
+				<label>
+					<span>Promo (facultatif, sinon la carte affiche la catégorie)</span>
+					<input
+						class="field"
+						maxlength="120"
+						bind:value={person.promo}
+						placeholder="Cohorte C24 · Toulouse"
+					/>
+				</label>
+				{#if person.id}
+					<p class="muted small-text">
+						Le nom et la promo s'appliquent à ses {personVersions.length} carte(s).
+					</p>
+				{/if}
+			</div>
+			{#if personError}<p class="msg error" role="alert">{personError}</p>{/if}
+			<footer class="editor-foot">
+				{#if person.id}
+					<button
+						class="link danger"
+						onclick={removePerson}
+						disabled={saving || personOwned}
+						title={personOwned ? 'Des joueurs possèdent ses cartes' : ''}
+					>
+						supprimer le personnage
+					</button>
+				{/if}
+				<div class="spacer"></div>
+				<button class="btn" onclick={savePerson} disabled={saving}>
 					{saving ? 'Enregistrement...' : 'Enregistrer'}
 				</button>
 			</footer>
@@ -907,11 +1191,6 @@
 		color: #ff8fa3;
 	}
 
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-		gap: 18px;
-	}
 	.tile {
 		display: grid;
 		justify-items: center;
@@ -951,6 +1230,104 @@
 	.copies {
 		font-size: 0.7rem;
 		color: var(--mut);
+	}
+
+	.roster {
+		display: grid;
+		gap: 14px;
+	}
+	.person {
+		display: grid;
+		gap: 10px;
+		padding: 14px 16px;
+		border-radius: var(--r-lg);
+		background: var(--panel);
+		border: 1px solid var(--line2);
+	}
+	.person-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	.person-head h2 {
+		margin: 0;
+		font-size: 1.15rem;
+	}
+	.person-meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 12px;
+		margin: 4px 0 0;
+		font-size: 0.72rem;
+		color: var(--mut);
+	}
+	.person-meta .cat {
+		color: var(--teal);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+	.slots {
+		display: flex;
+		gap: 10px;
+		overflow-x: auto;
+		padding-bottom: 4px;
+	}
+	.slots .tile {
+		flex: none;
+	}
+	.slot-empty {
+		flex: none;
+		width: 150px;
+		aspect-ratio: 63 / 88;
+		margin: 10px 6px;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 6px;
+		border-radius: 9px;
+		border: 2px dashed color-mix(in srgb, var(--rc) 45%, transparent);
+		background: rgb(255 255 255 / 2%);
+		color: color-mix(in srgb, var(--rc) 70%, transparent);
+		font: inherit;
+		cursor: pointer;
+	}
+	.slot-empty span {
+		font-size: 2rem;
+		font-weight: 800;
+		line-height: 1;
+	}
+	.slot-empty small {
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+	.slot-empty:hover {
+		background: color-mix(in srgb, var(--rc) 10%, transparent);
+		border-color: var(--rc);
+	}
+	.owner {
+		display: grid;
+		gap: 2px;
+		margin: 0;
+	}
+	.owner strong {
+		font-size: 1.2rem;
+	}
+	.owner span {
+		font-size: 0.75rem;
+		color: var(--mut);
+	}
+	.rarity-opt.taken {
+		opacity: 0.35;
+		cursor: not-allowed;
+	}
+	.categories h2 {
+		margin: 18px 0 0;
+		font-size: 1.1rem;
+	}
+	.person-editor {
+		width: min(460px, 100%);
 	}
 
 	.table {

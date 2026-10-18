@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { countByCard, formatCountdown, initials, sortForReveal, timeAgo } from './format.js';
+import {
+	countByCard,
+	deName,
+	formatCountdown,
+	initials,
+	sortForReveal,
+	timeAgo
+} from './format.js';
 
 describe('formatCountdown', () => {
 	it('affiche « maintenant » quand le délai est écoulé', () => {
@@ -50,5 +57,13 @@ describe('timeAgo', () => {
 		expect(timeAgo('2026-10-17T11:55:00Z', now)).toBe('il y a 5 min');
 		expect(timeAgo('2026-10-17T09:00:00Z', now)).toBe('il y a 3 h');
 		expect(timeAgo('2026-10-15T12:00:00Z', now)).toBe('il y a 2 j');
+	});
+});
+
+describe('deName', () => {
+	it('élide devant une voyelle', () => {
+		expect(deName('Adam')).toBe("d'Adam");
+		expect(deName('Erwan')).toBe("d'Erwan");
+		expect(deName('Noham')).toBe('de Noham');
 	});
 });

@@ -6,7 +6,8 @@
 	/**
 	 * @type {{
 	 *   card: {
-	 *     name: string, subtitle?: string | null, rarity_id: string, image_url?: string | null,
+	 *     name: string, title?: string | null, subtitle?: string | null, rarity_id: string,
+	 *     image_url?: string | null,
 	 *     stat_1?: number | null, stat_2?: number | null
 	 *   },
 	 *   faceDown?: boolean, interactive?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg',
@@ -69,7 +70,9 @@
 	onpointermove={move}
 	onpointerleave={leave}
 	{onclick}
-	aria-label={faceDown ? 'Carte face cachée' : `${card.name}, ${rarity?.name ?? ''}`}
+	aria-label={faceDown
+		? 'Carte face cachée'
+		: `${card.name}${card.title ? `, ${card.title}` : ''}, ${rarity?.name ?? ''}`}
 >
 	<div class="flipper">
 		<div class="tilt">
@@ -85,7 +88,10 @@
 				</div>
 				<div class="shade"></div>
 				<div class="head">
-					<strong>{card.name}</strong>
+					<div class="names">
+						<strong>{card.name}</strong>
+						{#if card.title}<em class="title">{card.title}</em>{/if}
+					</div>
 					<span class="badge" title={rarity?.name}>{letter}</span>
 				</div>
 				<div class="foot">
@@ -229,10 +235,25 @@
 		left: 0;
 		right: 0;
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		justify-content: space-between;
 		gap: 6px;
 		padding: 6.5% 7%;
+	}
+	.names {
+		display: grid;
+		min-width: 0;
+	}
+	.title {
+		font-style: normal;
+		font-weight: 700;
+		font-size: calc(var(--w) * 0.048);
+		line-height: 1.2;
+		color: color-mix(in srgb, var(--rc) 70%, #fff);
+		text-shadow: 0 1px 6px rgb(0 0 0 / 60%);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.head strong {
 		font-family: var(--disp, sans-serif);

@@ -4,9 +4,14 @@ begin;
 select plan(14);
 
 -- Préparation : une carte active et un brouillon, chacun avec sa photo.
-insert into public.cards (id, name, rarity_id, is_active, image_path, stat_1, stat_2) values
-  ('10000000-0000-4000-8000-000000000001', 'Test active', 'commune', true, 'cards/test-active.jpg', 40, 30),
-  ('10000000-0000-4000-8000-000000000002', 'Test brouillon', 'rare', false, 'cards/test-brouillon.jpg', null, null);
+insert into public.characters (id, name) values
+  ('30000000-0000-4000-8000-000000000001', 'Test active'),
+  ('30000000-0000-4000-8000-000000000002', 'Test brouillon');
+insert into public.cards (id, character_id, rarity_id, is_active, image_path, stat_1, stat_2) values
+  ('10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'commune', true,
+   'cards/test-active.jpg', 40, 30),
+  ('10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000002', 'rare', false,
+   'cards/test-brouillon.jpg', null, null);
 insert into storage.objects (bucket_id, name) values
   ('card-images', 'cards/test-active.jpg'),
   ('card-images', 'cards/test-brouillon.jpg');
@@ -25,7 +30,7 @@ select is((select count(*) from storage.objects where name = 'cards/test-brouill
 select is((select count(*) from storage.objects where name = 'cards/test-active.jpg'), 1::bigint,
   'un joueur peut lire la photo d''une carte active');
 select throws_ok(
-  $$insert into public.cards (name, rarity_id) values ('Pirate', 'commune')$$,
+  $$insert into public.cards (character_id, rarity_id) values ('30000000-0000-4000-8000-000000000001', 'rare')$$,
   '42501', null, 'un joueur ne peut pas créer de carte');
 select throws_ok(
   $$insert into storage.objects (bucket_id, name) values ('card-images', 'cards/pirate.jpg')$$,
@@ -54,11 +59,12 @@ select set_config('request.jwt.claims',
 select is((select count(*) from public.cards where id = '10000000-0000-4000-8000-000000000002'), 1::bigint,
   'l''admin voit les brouillons');
 select lives_ok(
-  $$insert into public.cards (name, subtitle, rarity_id, stat_1, stat_2, is_active)
-    values ('Nouvelle carte', 'Promo test', 'epique', 77, 12, false)$$,
+  $$insert into public.cards (character_id, title, rarity_id, stat_1, stat_2, is_active)
+    values ('30000000-0000-4000-8000-000000000001', 'Nouvelle version', 'epique', 77, 12, false)$$,
   'l''admin peut créer une carte avec ses stats');
 select throws_ok(
-  $$insert into public.cards (name, rarity_id, stat_1) values ('Trop forte', 'commune', 120)$$,
+  $$insert into public.cards (character_id, rarity_id, stat_1)
+    values ('30000000-0000-4000-8000-000000000002', 'commune', 120)$$,
   '23514', null, 'les stats sont limitées à 0-99');
 select lives_ok(
   $$insert into storage.objects (bucket_id, name) values ('card-images', 'cards/admin.jpg')$$,

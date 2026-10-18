@@ -1,5 +1,5 @@
 -- Données de développement LOCAL uniquement (appliquées par `supabase db reset`, jamais en production).
--- Les raretés et cartes ci-dessous sont des exemples fictifs, à remplacer par les vraies.
+-- Les raretés et cartes ci-dessous sont des exemples ; les personnages viennent des migrations.
 
 insert into public.rarities (id, name, color, drop_weight, sort_order) values
   ('commune', 'Commune', '#b5b1bb', 58.5, 1),
@@ -8,19 +8,24 @@ insert into public.rarities (id, name, color, drop_weight, sort_order) values
   ('legendaire', 'Légendaire', '#f5c518', 3, 4),
   ('mythique', 'Mythique', '#ff3d6a', 0.5, 5);
 
-insert into public.cards (name, subtitle, rarity_id) values
-  ('Carte exemple 01', 'Cohorte test', 'commune'),
-  ('Carte exemple 02', 'Cohorte test', 'commune'),
-  ('Carte exemple 03', 'Cohorte test', 'commune'),
-  ('Carte exemple 04', 'Cohorte test', 'commune'),
-  ('Carte exemple 05', 'Cohorte test', 'commune'),
-  ('Carte exemple 06', 'Cohorte test', 'rare'),
-  ('Carte exemple 07', 'Cohorte test', 'rare'),
-  ('Carte exemple 08', 'Cohorte test', 'rare'),
-  ('Carte exemple 09', 'Cohorte test', 'epique'),
-  ('Carte exemple 10', 'Cohorte test', 'epique'),
-  ('Carte exemple 11', 'Cohorte test', 'legendaire'),
-  ('Carte exemple 12', 'Cohorte test', 'mythique');
+-- Cartes d'exemple : quelques versions des premiers personnages (titres fictifs).
+insert into public.cards (character_id, title, rarity_id)
+select ch.id, v.title, v.rarity_id
+  from (values
+    ('Adam', 'Exemple commune', 'commune'),
+    ('Adam', 'Exemple rare', 'rare'),
+    ('Adam', 'Exemple épique', 'epique'),
+    ('Adam', 'Exemple mythique', 'mythique'),
+    ('Soufiane', 'Exemple commune', 'commune'),
+    ('Soufiane', 'Exemple rare', 'rare'),
+    ('Noham', 'Exemple commune', 'commune'),
+    ('Noham', 'Exemple légendaire', 'legendaire'),
+    ('Niko', 'Exemple commune', 'commune'),
+    ('Laurent', 'Exemple commune', 'commune'),
+    ('Sofian', 'Exemple rare', 'rare'),
+    ('Sofian', 'Exemple épique', 'epique')
+  ) as v (character_name, title, rarity_id)
+  join public.characters ch on ch.name = v.character_name;
 
 -- Comptes de test locaux (connexion par mot de passe, formulaire visible seulement en développement).
 -- Mot de passe commun des comptes de test : wdulmdI-uh5nTJdB

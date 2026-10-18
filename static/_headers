@@ -37,3 +37,5 @@
   Cache-Control: no-store
 /amis/
   Cache-Control: no-store
+/personnage/*
+  Cache-Control: no-store

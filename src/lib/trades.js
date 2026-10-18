@@ -2,7 +2,8 @@ import { supabase } from './supabase.js';
 
 // Accès aux données des échanges. Les règles RLS limitent les échanges visibles à ceux du joueur.
 
-const CARD_FIELDS = 'id, name, subtitle, rarity_id, image_path, stat_1, stat_2';
+const CARD_FIELDS =
+	'id, character_id, name, title, subtitle, rarity_id, image_path, stat_1, stat_2';
 
 const TRADE_SELECT = `id, status, item_count, proposer_id, recipient_id, created_at, resolved_at,
 	proposer:profiles!trades_proposer_id_fkey(id, username, avatar_url),
