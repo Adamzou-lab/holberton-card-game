@@ -7,19 +7,74 @@ export const PHOTO_HEIGHT = 880;
 
 /**
  * Nom de carte déduit d'un nom de fichier : « marie-dupont_2.jpg » devient « Marie Dupont ».
+ * Les numéros de copie sont retirés : « adam2 » et « adam (1) » donnent « Adam ».
  * @param {string} filename
  */
 export function nameFromFilename(filename) {
-	return filename
+	let name = filename
 		.replace(/\.[^.]+$/, '')
+		.replace(/\s*\(\d+\)\s*$/, '')
 		.replace(/[_\-.]+/g, ' ')
-		.replace(/\s+\d+$/, '')
-		.trim()
+		.trim();
+	// Retire les numéros en fin de nom, un par un (« pxl 2024 001 » devient « pxl »).
+	let previous;
+	do {
+		previous = name;
+		name = name.replace(/\s*\d+$/, '').trim();
+	} while (name !== previous);
+	return name
 		.split(/\s+/)
 		.filter(Boolean)
 		.map((w) => w.charAt(0).toLocaleUpperCase('fr') + w.slice(1).toLocaleLowerCase('fr'))
 		.join(' ')
 		.slice(0, 80);
+}
+
+/** Noms d'appareil photo ou de capture, sans prénom (en minuscules, apostrophe droite). */
+const GENERIC_NAMES = new Set([
+	'img',
+	'image',
+	'dsc',
+	'dscn',
+	'pxl',
+	'photo',
+	'picture',
+	'screenshot',
+	'capture',
+	"capture d'écran",
+	'whatsapp image',
+	'snapchat'
+]);
+
+/** Premiers mots des fichiers d'appareils et d'applications, jamais un prénom. */
+const GENERIC_PREFIXES = new Set([
+	'img',
+	'image',
+	'dsc',
+	'dscn',
+	'pxl',
+	'mvimg',
+	'photo',
+	'picture',
+	'screenshot',
+	'capture',
+	'whatsapp',
+	'snapchat',
+	'telegram',
+	'signal'
+]);
+
+/**
+ * Vrai si un nom déduit d'un fichier ne donne pas de prénom : vide, nom d'appareil photo, ou chiffres seuls.
+ * @param {string} name
+ */
+export function isGenericPhotoName(name) {
+	const clean = name.replace(/’/g, "'").replace(/\s+/g, ' ').trim().toLocaleLowerCase('fr');
+	// Les noms datés (« WhatsApp Image 2024 01 01 At ») commencent par le nom de l'application.
+	const first = clean.split(' ')[0];
+	return (
+		clean === '' || /^\d+$/.test(clean) || GENERIC_NAMES.has(clean) || GENERIC_PREFIXES.has(first)
+	);
 }
 
 /**

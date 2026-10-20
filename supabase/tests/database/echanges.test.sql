@@ -49,11 +49,21 @@ select is((select owner_id from public.user_cards where id = '20000000-0000-4000
 -- Limite : 20 offres en attente au plus.
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+-- Un exemplaire ne peut être engagé que dans une offre à la fois : A reçoit 21 exemplaires.
+reset role;
+insert into public.user_cards (id, owner_id, card_id, obtained_via)
+select ('21000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid,
+       '00000000-0000-4000-8000-000000000002',
+       (select id from public.cards where is_active order by name limit 1), 'admin'
+  from generate_series(1, 21) g;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 do $$
 begin
   for i in 1..20 loop
     perform public.propose_trade('00000000-0000-4000-8000-000000000003',
-      array['20000000-0000-4000-8000-000000000002'::uuid], '{}');
+      array[('21000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid], '{}');
   end loop;
 end
 $$;
@@ -62,7 +72,7 @@ select is((select count(*) from public.trades
   '20 offres en attente sont acceptées');
 select throws_ok(
   $$select public.propose_trade('00000000-0000-4000-8000-000000000003',
-      array['20000000-0000-4000-8000-000000000002'::uuid], '{}')$$,
+      array['21000000-0000-4000-8000-000000000021'::uuid], '{}')$$,
   'P0001', null, 'la 21e offre en attente est refusée');
 
 select * from finish();

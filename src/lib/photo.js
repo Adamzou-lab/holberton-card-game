@@ -27,6 +27,9 @@ export function renderCrop(img, crop, width = PHOTO_WIDTH, height = PHOTO_HEIGHT
 	canvas.height = height;
 	const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
 	ctx.imageSmoothingQuality = 'high';
+	// Fond opaque : sans lui, les zones transparentes d'un PNG deviennent noires ou aléatoires en JPEG.
+	ctx.fillStyle = '#15141a';
+	ctx.fillRect(0, 0, width, height);
 	const { sx, sy, sw, sh } = cropRect({ imgW: img.naturalWidth, imgH: img.naturalHeight, ...crop });
 	ctx.drawImage(img, sx, sy, sw, sh, 0, 0, width, height);
 	return canvas;

@@ -52,6 +52,9 @@
 			supabase.from('user_cards').select('card_id, obtained_at').eq('owner_id', id),
 			supabase.from('booster_openings').select('booster_id').eq('user_id', id)
 		]);
+		// Erreur réseau : on garde l'affichage précédent et on réessaiera à la minute suivante.
+		if (cardsRes.error || mineRes.error) throw new Error('collection');
+		collectionOk = true;
 		/** @type {Map<string, number>} */
 		const byBooster = new Map();
 		for (const { booster_id } of openingsRes.data ?? []) {
@@ -92,6 +95,8 @@
 			supabase.rpc('recent_big_pulls', { p_limit: 12 }),
 			supabase.rpc('top_collectors', { p_limit: 3 })
 		]);
+		// Sur une erreur, le fil et le podium précédents restent affichés.
+		if (pullsRes.error || topRes.error) return;
 		// Un personnage jamais rencontré reste un mystère, même dans le fil.
 		const list = /** @type {Pull[]} */ (pullsRes.data ?? []).map((p) => {
 			const known = met.has(p.character_id) || p.player_id === uid;
@@ -101,12 +106,21 @@
 		top = /** @type {Collector[]} */ (topRes.data ?? []);
 	}
 
+	/** Faux tant que la collection n'a pas pu être chargée : on la redemande chaque minute. */
+	let collectionOk = false;
+
 	$effect(() => {
 		if (!uid) return;
-		loadCollection(uid)
+		const id = uid;
+		loadCollection(id)
+			.catch(() => {})
 			.then(loadFeed)
-			.finally(() => (loaded = true));
-		const timer = setInterval(loadFeed, 60_000);
+			.finally(() => (loaded = collectionOk));
+		const timer = setInterval(async () => {
+			if (!collectionOk) await loadCollection(id).catch(() => {});
+			loaded = collectionOk;
+			await loadFeed();
+		}, 60_000);
 		return () => clearInterval(timer);
 	});
 

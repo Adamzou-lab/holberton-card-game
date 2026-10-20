@@ -12,8 +12,10 @@
 	startGame();
 
 	// Pastille des offres reçues : à chaque changement de page et toutes les minutes.
+	// Le son a pu être coupé sur la page Booster : on relit le réglage en changeant de page.
 	$effect(() => {
 		page.url.pathname;
+		muted = isMuted();
 		if (game.session) refreshPendingTrades();
 	});
 	$effect(() => {
@@ -336,6 +338,9 @@
 	}
 
 	.load-error {
+		/* Au-dessus de la scène plein écran de la page Booster. */
+		position: relative;
+		z-index: 30;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;

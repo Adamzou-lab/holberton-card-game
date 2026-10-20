@@ -28,6 +28,22 @@ export async function loadTrades() {
 	return /** @type {any} */ (res).data ?? [];
 }
 
+/**
+ * Exemplaires déjà engagés dans une offre en cours (parmi les échanges visibles du joueur) :
+ * on ne les propose pas une seconde fois.
+ * @returns {Promise<Set<string>>}
+ */
+export async function loadEngagedCopies() {
+	const res = check(
+		await supabase
+			.from('trade_items')
+			.select('user_card_id, trades!inner(status)')
+			.eq('trades.status', 'pending')
+	);
+	const rows = /** @type {{ user_card_id: string }[]} */ (/** @type {any} */ (res).data ?? []);
+	return new Set(rows.map((r) => r.user_card_id));
+}
+
 /** @param {string} uid @returns {Promise<import('./trade-logic.js').OwnedCopy[]>} */
 export async function loadCopiesOf(uid) {
 	const res = check(

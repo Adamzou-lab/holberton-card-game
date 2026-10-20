@@ -3,7 +3,7 @@
 	import Card from '#lib/components/Card.svelte';
 	import { game, withImageUrls } from '#lib/game.svelte.js';
 	import { groupCopies, pickCopies } from '#lib/trade-logic.js';
-	import { loadCopiesOf, proposeTrade } from '#lib/trades.js';
+	import { loadCopiesOf, loadEngagedCopies, proposeTrade } from '#lib/trades.js';
 
 	/**
 	 * Composer une offre d'échange (ou un cadeau) avec un joueur.
@@ -19,6 +19,8 @@
 	/** @typedef {import('#lib/trade-logic.js').CardGroup & { card: { image_url?: string | null } }} Group */
 
 	let mine = $state(/** @type {Group[]} */ ([]));
+	/** Nombre total d'exemplaires possédés par carte, offres en cours comprises. */
+	let owned = $state(/** @type {Map<string, number>} */ (new Map()));
 	let theirs = $state(/** @type {Group[]} */ ([]));
 	let give = $state(/** @type {Map<string, number>} */ (new Map()));
 	let get = $state(/** @type {Map<string, number>} */ (new Map()));
@@ -30,9 +32,21 @@
 	async function load() {
 		const uid = /** @type {string} */ (game.session?.user.id);
 		const order = game.rarities.map((r) => r.id);
-		const [a, b] = await Promise.all([loadCopiesOf(uid), loadCopiesOf(partner.id)]);
-		const ga = groupCopies(a, order);
-		const gb = groupCopies(b, order);
+		const [a, b, engaged] = await Promise.all([
+			loadCopiesOf(uid),
+			loadCopiesOf(partner.id),
+			loadEngagedCopies()
+		]);
+		owned = new Map(groupCopies(a, order).map((g) => [g.card.id, g.copies.length]));
+		// Un exemplaire déjà engagé dans une offre en cours ne peut pas partir dans une autre.
+		const ga = groupCopies(
+			a.filter((c) => !engaged.has(c.id)),
+			order
+		);
+		const gb = groupCopies(
+			b.filter((c) => !engaged.has(c.id)),
+			order
+		);
 		const signed = await withImageUrls([...ga, ...gb].map((g) => g.card));
 		const urlOf = new Map(signed.map((c) => [c.id, c.image_url]));
 		const withUrl = (/** @type {import('#lib/trade-logic.js').CardGroup} */ g) => ({
@@ -66,7 +80,9 @@
 	const getCount = $derived(sum(get));
 	const tooMany = $derived(giveCount + getCount > game.maxTradeItems);
 	const gift = $derived(getCount === 0);
-	const lastCopies = $derived(mine.filter((g) => (give.get(g.card.id) ?? 0) === g.copies.length));
+	const lastCopies = $derived(
+		mine.filter((g) => (give.get(g.card.id) ?? 0) === (owned.get(g.card.id) ?? g.copies.length))
+	);
 	const shownMine = $derived(onlyDoubles ? mine.filter((g) => g.copies.length > 1) : mine);
 
 	async function send() {

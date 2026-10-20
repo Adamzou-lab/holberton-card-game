@@ -54,12 +54,27 @@ export function countByCard(userCards) {
 }
 
 /**
+ * Date de la base (« 2026-10-20T10:00:00.123456+00:00 ») lue de façon sûre : certains navigateurs,
+ * dont Safari, refusent plus de 3 décimales de secondes.
+ * @param {string | number | Date} value
+ */
+export function parseDate(value) {
+	if (typeof value !== 'string') return new Date(value);
+	return new Date(
+		value
+			.replace(/(\.\d{3})\d+/, '$1')
+			.replace(' ', 'T')
+			.replace(/([+-]\d{2})$/, '$1:00')
+	);
+}
+
+/**
  * Date relative courte : « à l'instant », « il y a 5 min », « il y a 3 h », « il y a 2 j ».
  * @param {string | number | Date} date
  * @param {number} [now]
  */
 export function timeAgo(date, now = Date.now()) {
-	const s = Math.max(0, Math.round((now - new Date(date).getTime()) / 1000));
+	const s = Math.max(0, Math.round((now - parseDate(date).getTime()) / 1000));
 	if (s < 60) return "à l'instant";
 	if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
 	if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;

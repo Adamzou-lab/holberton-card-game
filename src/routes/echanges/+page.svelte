@@ -1,4 +1,5 @@
 <script>
+	import { untrack } from 'svelte';
 	import { fade, fly, scale } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import Card from '#lib/components/Card.svelte';
@@ -20,6 +21,7 @@
 	let loading = $state(true);
 	let busy = $state(/** @type {string | null} */ (null));
 	let error = $state('');
+	let loadFailed = $state(false);
 	let notice = $state('');
 	/** @type {{ partner: string, cards: any[] } | null} */
 	let celebration = $state(null);
@@ -29,6 +31,7 @@
 
 	async function load() {
 		error = '';
+		loadFailed = false;
 		try {
 			const [list, rows] = await Promise.all([loadTrades(), loadFriendships()]);
 			friends = splitFriendships(rows, uid).friends.map((f) => f.player);
@@ -40,6 +43,7 @@
 			trades = list;
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
+			loadFailed = true;
 		} finally {
 			loading = false;
 		}
@@ -48,6 +52,14 @@
 
 	$effect(() => {
 		if (uid) load();
+	});
+
+	// Une nouvelle offre arrive (pastille mise à jour chaque minute) : on recharge la liste.
+	let seenPending = -1;
+	$effect(() => {
+		const n = game.pendingTrades;
+		if (seenPending >= 0 && n !== seenPending) untrack(load);
+		seenPending = n;
 	});
 
 	const received = $derived(trades.filter((t) => t.status === 'pending' && t.recipient_id === uid));
@@ -70,6 +82,7 @@
 	async function respond(t, accept) {
 		busy = t.id;
 		error = '';
+		let failure = '';
 		try {
 			const result = await respondTrade(t.id, accept);
 			if (result === 'accepted') {
@@ -81,26 +94,28 @@
 			} else {
 				notice = 'Offre refusée.';
 			}
-			await load();
 		} catch (e) {
-			error = /** @type {Error} */ (e).message;
-		} finally {
-			busy = null;
+			failure = /** @type {Error} */ (e).message;
 		}
+		// Même en cas d'échec (offre déjà annulée par exemple), on recharge pour coller au serveur.
+		await load();
+		if (failure) error = failure;
+		busy = null;
 	}
 
 	/** @param {Trade} t */
 	async function cancel(t) {
 		busy = t.id;
+		let failure = '';
 		try {
 			await cancelTrade(t.id);
 			notice = 'Offre annulée.';
-			await load();
 		} catch (e) {
-			error = /** @type {Error} */ (e).message;
-		} finally {
-			busy = null;
+			failure = /** @type {Error} */ (e).message;
 		}
+		await load();
+		if (failure) error = failure;
+		busy = null;
 	}
 </script>
 
@@ -175,6 +190,8 @@
 
 	{#if loading}
 		<p class="muted">Chargement...</p>
+	{:else if loadFailed}
+		<p class="muted empty">Tes échanges n'ont pas pu être chargés.</p>
 	{:else if !shown.length}
 		<p class="muted empty">
 			{tab === 'received'

@@ -16,7 +16,7 @@
 		saveRarities,
 		saveSettings
 	} from '#lib/admin-api.js';
-	import { dropChances, intervalToHours, nameFromFilename, slugify } from '#lib/admin.js';
+	import { intervalToHours, isGenericPhotoName, nameFromFilename, slugify } from '#lib/admin.js';
 	import { findCharacterByName, firstFreeRarity, groupByCharacter } from '#lib/characters.js';
 	import { game, refreshBoosterStatus, withImageUrls } from '#lib/game.svelte.js';
 	import { deName } from '#lib/format.js';
@@ -62,6 +62,8 @@
 	let filter = $state('all');
 
 	let editing = $state(/** @type {CardRow | null} */ (null));
+	/** Carte telle qu'elle était à l'ouverture de l'éditeur, pour repérer ce qui change. */
+	let original = $state(/** @type {CardRow | null} */ (null));
 	let photoSrc = $state(/** @type {string | null} */ (null));
 	let photoPreview = $state(/** @type {string | null} */ (null));
 	let cropper = $state(/** @type {{ exportBlob: () => Promise<Blob> } | undefined} */ (undefined));
@@ -138,7 +140,18 @@
 		for (const c of cards) m.set(c.rarity_id, (m.get(c.rarity_id) ?? 0) + 1);
 		return m;
 	});
-	const chances = $derived(dropChances(rarityRows, activeCounts));
+	// Taux comme si le booster contenait toutes les raretés : chaque booster ne tire que parmi les siennes.
+	const chances = $derived.by(() => {
+		const total = rarityRows.reduce((sum, r) => sum + Number(r.drop_weight), 0);
+		return new Map(
+			rarityRows.map((r) => [
+				r.id,
+				total > 0 && (activeCounts.get(r.id) ?? 0) > 0
+					? (Number(r.drop_weight) / total) * 100
+					: null
+			])
+		);
+	});
 	const drafts = $derived(cards.filter((c) => !c.is_active));
 	const groups = $derived(groupByCharacter(characters, cards, rarityRows, categoryRows));
 	/** Cartes par booster, pour les compteurs des onglets de booster. */
@@ -195,6 +208,25 @@
 		};
 	});
 
+	/** Joueurs qui possèdent déjà un exemplaire : changer la rareté ou le booster le modifie aussi. */
+	const sharedOwners = $derived.by(() => {
+		if (!editing?.id || !original) return 0;
+		const changed =
+			editing.rarity_id !== original.rarity_id || editing.booster_id !== original.booster_id;
+		return changed ? (copies.get(editing.id) ?? 0) : 0;
+	});
+
+	/**
+	 * Photo illisible : on l'oublie pour que l'enregistrement n'exporte rien, et le message reste affiché.
+	 * @param {string} message
+	 */
+	function photoFailed(message) {
+		if (photoSrc) URL.revokeObjectURL(photoSrc);
+		photoSrc = null;
+		photoPreview = null;
+		formError = message;
+	}
+
 	function resetPhoto() {
 		if (photoSrc) URL.revokeObjectURL(photoSrc);
 		photoSrc = null;
@@ -206,24 +238,26 @@
 	/**
 	 * @param {Character} character
 	 * @param {string | null} [rarityId]
+	 * @param {string} [boosterId] booster de la carte, par défaut celui de l'onglet
 	 */
-	function newCard(character, rarityId) {
+	function newCard(character, rarityId, boosterId = currentBooster) {
 		const rarity =
 			rarityId ??
 			firstFreeRarity(
 				rarityRows,
 				cards
-					.filter((c) => c.character_id === character.id && c.booster_id === currentBooster)
+					.filter((c) => c.character_id === character.id && c.booster_id === boosterId)
 					.map((c) => c.rarity_id)
 			);
 		if (!rarity) {
-			notice = `${character.name} a déjà une carte dans chaque rareté du booster ${boosterName(currentBooster)}.`;
+			notice = `${character.name} a déjà une carte dans chaque rareté du booster ${boosterName(boosterId)}.`;
 			return close();
 		}
 		resetPhoto();
+		original = null;
 		editing = {
 			character_id: character.id,
-			booster_id: currentBooster,
+			booster_id: boosterId,
 			name: character.name,
 			title: '',
 			subtitle: null,
@@ -240,6 +274,7 @@
 	function edit(card) {
 		resetPhoto();
 		editing = { ...card };
+		original = { ...card };
 	}
 
 	function close() {
@@ -294,7 +329,7 @@
 			await refreshUrls([saved]);
 			notice = `Carte ${rarityRows.find((r) => r.id === saved.rarity_id)?.name ?? ''} ${deName(saved.name)} enregistrée.`;
 			const owner = characterOf(saved.character_id);
-			if (another && owner) newCard(owner);
+			if (another && owner) newCard(owner, null, saved.booster_id);
 			else close();
 		} catch (e) {
 			formError = /** @type {Error} */ (e).message;
@@ -379,6 +414,8 @@
 			person = null;
 		} catch (e) {
 			personError = /** @type {Error} */ (e).message;
+			// Une suppression partielle est possible : on recharge pour afficher l'état réel.
+			await load();
 		} finally {
 			saving = false;
 		}
@@ -396,7 +433,12 @@
 		const created = [];
 		for (const file of files) {
 			try {
-				const name = nameFromFilename(file.name) || 'Sans nom';
+				const name = nameFromFilename(file.name);
+				if (isGenericPhotoName(name)) {
+					throw new Error('nom de fichier sans prénom : renomme la photo (ex. adam.jpg)');
+				}
+				// La photo est lue avant de créer le personnage : un format illisible ne laisse pas de fiche vide.
+				const photo = await autoCropFile(file);
 				let owner = findCharacterByName(characters, name);
 				if (!owner) {
 					owner = await saveCharacter({
@@ -416,7 +458,6 @@
 				if (!rarity) {
 					throw new Error(`${owner.name} a déjà une carte dans chaque rareté de ce booster`);
 				}
-				const photo = await autoCropFile(file);
 				const saved = await saveCard(
 					{
 						character_id: ownerId,
@@ -471,18 +512,25 @@
 
 	async function persistRarities() {
 		error = '';
+		if (rarityRows.some((r) => !r.name.trim())) {
+			error = 'Chaque rareté a un nom.';
+			return false;
+		}
 		try {
 			await saveRarities(
 				rarityRows.map((r, i) => ({
 					...r,
+					name: r.name.trim(),
 					drop_weight: Number(r.drop_weight),
 					recycle_value: Number(r.recycle_value),
 					sort_order: i + 1
 				}))
 			);
 			notice = 'Raretés enregistrées.';
+			return true;
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
+			return false;
 		}
 	}
 
@@ -502,7 +550,11 @@
 				sort_order: rarityRows.length + 1
 			}
 		];
-		await persistRarities();
+		// Ligne ajoutée à l'écran avant l'enregistrement : retirée si celui-ci échoue.
+		if (!(await persistRarities())) {
+			rarityRows = rarityRows.filter((r) => r.id !== id);
+			return;
+		}
 		newRarity = { name: '', color: '#4d9bff', drop_weight: 10, recycle_value: 10 };
 	}
 
@@ -530,7 +582,10 @@
 
 	async function persistBoosters() {
 		error = '';
-		if (boosterRows.some((b) => !b.name.trim())) return (error = 'Chaque booster a un nom.');
+		if (boosterRows.some((b) => !b.name.trim())) {
+			error = 'Chaque booster a un nom.';
+			return false;
+		}
 		try {
 			await saveBoosters(
 				boosterRows.map((b, i) => ({
@@ -541,8 +596,10 @@
 				}))
 			);
 			notice = 'Boosters enregistrés.';
+			return true;
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
+			return false;
 		}
 	}
 
@@ -562,7 +619,11 @@
 				sort_order: boosterRows.length + 1
 			}
 		];
-		await persistBoosters();
+		// Ligne ajoutée à l'écran avant l'enregistrement : retirée si celui-ci échoue.
+		if (!(await persistBoosters())) {
+			boosterRows = boosterRows.filter((b) => b.id !== id);
+			return;
+		}
 		newBooster = { name: '', color: '#1e9e57' };
 	}
 
@@ -584,6 +645,24 @@
 		error = '';
 		if (form.stat_labels.some((l) => !l.trim()))
 			return (error = 'Les deux stats doivent avoir un nom.');
+		// Contrôle avant l'envoi : un nombre entier dans les bornes, sinon rien n'est enregistré.
+		/** @param {number} v @param {number} min @param {number} max */
+		const entier = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+		if (!entier(form.booster_size, 1, 10)) {
+			return (error = 'Les cartes par booster sont un nombre entier de 1 à 10.');
+		}
+		if (!(Number.isFinite(form.cooldown_hours) && form.cooldown_hours >= 0)) {
+			return (error = "Le délai entre deux boosters est un nombre d'heures positif ou nul.");
+		}
+		if (!entier(form.max_trade_items, 1, 50)) {
+			return (error = 'Les cartes max dans un échange sont un nombre entier de 1 à 50.');
+		}
+		if (!entier(form.pity_threshold, 0, 1000)) {
+			return (error = 'La garantie est un nombre entier de 0 à 1000 (0 la désactive).');
+		}
+		if (!entier(form.booster_price, 1, 100000)) {
+			return (error = "Le prix d'un booster est un nombre entier de 1 à 100000.");
+		}
 		try {
 			await saveSettings(form);
 			await refreshBoosterStatus();
@@ -596,7 +675,10 @@
 	// Catégories de personnages : renommables (une carte sans promo affiche sa catégorie).
 	async function persistCategories() {
 		error = '';
-		if (categoryRows.some((c) => !c.name.trim())) return (error = 'Chaque catégorie a un nom.');
+		if (categoryRows.some((c) => !c.name.trim())) {
+			error = 'Chaque catégorie a un nom.';
+			return false;
+		}
 		try {
 			await saveCategories(
 				categoryRows.map((c, i) => ({ ...c, name: c.name.trim(), sort_order: i + 1 }))
@@ -604,8 +686,10 @@
 			// La base met à jour la ligne du bas des cartes concernées : on recharge.
 			await load();
 			notice = 'Catégories enregistrées.';
+			return true;
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
+			return false;
 		}
 	}
 
@@ -617,7 +701,11 @@
 			...categoryRows,
 			{ id, name: newCategory.trim(), sort_order: categoryRows.length + 1 }
 		];
-		await persistCategories();
+		// Ligne ajoutée à l'écran avant l'enregistrement : retirée si celui-ci échoue.
+		if (!(await persistCategories())) {
+			categoryRows = categoryRows.filter((c) => c.id !== id);
+			return;
+		}
 		newCategory = '';
 	}
 
@@ -896,7 +984,7 @@
 				<div class="row th mono">
 					<span>Ordre</span><span>Nom</span><span>Couleur</span><span>Poids</span><span
 						>Recyclage (HC)</span
-					><span>Chance / carte</span><span>Cartes</span><span></span>
+					><span>Chance / carte*</span><span>Cartes</span><span></span>
 				</div>
 				{#each rarityRows as r, i (r.id)}
 					<div class="row">
@@ -949,6 +1037,10 @@
 					</div>
 				{/each}
 			</div>
+			<p class="muted small-text">
+				* dans un booster qui contient toutes les raretés ; chaque booster ne tire que parmi les
+				raretés qu'il possède.
+			</p>
 			<button class="btn" onclick={persistRarities}>Enregistrer les raretés</button>
 
 			<div class="add-rarity">
@@ -1181,7 +1273,7 @@
 							src={photoSrc}
 							bind:this={cropper}
 							onpreview={(url) => (photoPreview = url)}
-							onerror={(m) => (formError = m)}
+							onerror={photoFailed}
 						/>
 					{:else if editing.image_path}
 						<p class="muted small-text">Photo actuelle visible dans l'aperçu.</p>
@@ -1209,6 +1301,12 @@
 			</div>
 
 			{#if formError}<p class="msg error" role="alert">{formError}</p>{/if}
+			{#if sharedOwners}
+				<p class="msg" role="status">
+					Cette carte est déjà chez {sharedOwners} joueur(s) : changer sa rareté ou son booster change
+					aussi leurs exemplaires.
+				</p>
+			{/if}
 
 			<footer class="editor-foot">
 				{#if editing.id}

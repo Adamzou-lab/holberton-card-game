@@ -1,4 +1,5 @@
 import { intervalToHours } from './admin.js';
+import { parseDate } from './format.js';
 import { supabase } from './supabase.js';
 
 /**
@@ -85,6 +86,13 @@ export function startGame() {
 		// supabase-js déconseille d'appeler l'API dans ce rappel : on diffère.
 		setTimeout(refresh, 0);
 	});
+	// Retour sur l'onglet (téléphone déverrouillé, autre onglet) : délai, solde et pastilles à jour.
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState !== 'visible' || !game.session || !game.profile) return;
+		refreshBoosterStatus();
+		refreshProfile();
+		refreshPendingTrades();
+	});
 }
 
 async function refresh() {
@@ -159,8 +167,9 @@ export async function refreshPendingTrades() {
 			.eq('addressee_id', uid)
 			.eq('status', 'pending')
 	]);
-	game.pendingTrades = trades.count ?? 0;
-	game.pendingFriends = friends.count ?? 0;
+	// Sur une erreur réseau, on garde les pastilles telles quelles plutôt que de les remettre à zéro.
+	if (!trades.error) game.pendingTrades = trades.count ?? 0;
+	if (!friends.error) game.pendingFriends = friends.count ?? 0;
 }
 
 /** Recharge le profil (après un changement de pseudo par exemple). */
@@ -181,8 +190,8 @@ export async function refreshBoosterStatus() {
 			raw
 		);
 	if (!data) return;
-	game.nextBoosterAt = new Date(data.next_booster_at).getTime();
-	game.clockOffset = new Date(data.server_now).getTime() - Date.now();
+	game.nextBoosterAt = parseDate(data.next_booster_at).getTime();
+	game.clockOffset = parseDate(data.server_now).getTime() - Date.now();
 	game.boosterSize = data.booster_size;
 	game.pityLeft = data.pity_left;
 }
@@ -242,7 +251,8 @@ export async function buyBoosters(boosterId, count) {
 		p_booster: boosterId,
 		p_count: count
 	});
-	await refreshProfile();
+	// Solde et compteur de garantie ont changé.
+	await Promise.all([refreshProfile(), refreshBoosterStatus()]);
 	if (error) throw error;
 	return data;
 }
@@ -314,7 +324,8 @@ export function isTopRarity(id) {
 }
 
 // Les images sont dans un bucket privé : on demande des liens signés, gardés en cache.
-const URL_LIFETIME_S = 3600;
+// 24 h : une page laissée ouverte longtemps (révélation en pause, admin) garde ses images.
+const URL_LIFETIME_S = 86_400;
 /** @type {Map<string, { url: string, expires: number }>} */
 const urlCache = new Map();
 

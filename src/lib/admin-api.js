@@ -1,5 +1,4 @@
 import { supabase } from './supabase.js';
-import { countByCard } from './format.js';
 import { refreshCatalog } from './game.svelte.js';
 
 /**
@@ -36,7 +35,7 @@ export async function loadAdminData() {
 		supabase.from('characters').select('id, name, category_id, promo').order('name'),
 		supabase.from('character_categories').select('*').order('sort_order'),
 		supabase.from('boosters').select('*').order('sort_order'),
-		supabase.from('user_cards').select('card_id'),
+		supabase.rpc('admin_copy_counts'),
 		supabase.from('rarities').select('*').order('sort_order'),
 		supabase.from('game_settings').select('*').single()
 	]);
@@ -47,7 +46,12 @@ export async function loadAdminData() {
 		characters: /** @type {(CharacterRow & { id: string })[]} */ (characters.data ?? []),
 		categories: /** @type {CategoryRow[]} */ (categories.data ?? []),
 		boosters: /** @type {BoosterRow[]} */ (boosters.data ?? []),
-		copies: countByCard(owned.data ?? []),
+		copies: new Map(
+			(owned.data ?? []).map((/** @type {{ card_id: string, copies: number }} */ r) => [
+				r.card_id,
+				Number(r.copies)
+			])
+		),
 		rarities: rarities.data ?? [],
 		settings: settings.data
 	};
@@ -90,11 +94,24 @@ export async function saveCharacter(character) {
 
 /**
  * Supprime un personnage et ses cartes, si aucune n'est possédée par un joueur.
+ * Le contrôle se fait en une seule requête, avant toute suppression.
  * @param {string} id
  * @param {{ id: string, image_path: string | null }[]} versions
  */
 export async function deleteCharacter(id, versions) {
-	for (const card of versions) await deleteCard(card);
+	if (versions.length) {
+		const { count, error } = await supabase
+			.from('user_cards')
+			.select('id', { count: 'exact', head: true })
+			.in(
+				'card_id',
+				versions.map((v) => v.id)
+			);
+		if (error) throw new Error('Impossible de vérifier les exemplaires : réessaie.');
+		if (count)
+			throw new Error(`${count} exemplaire(s) existent : retire plutôt les cartes du jeu.`);
+	}
+	for (const card of versions) await deleteCardRow(card);
 	check(await supabase.from('characters').delete().eq('id', id));
 }
 
@@ -158,12 +175,26 @@ export async function saveCard(card, photo) {
  * @param {{ id: string, image_path: string | null }} card
  */
 export async function deleteCard(card) {
-	const { count } = await supabase
+	const { count, error } = await supabase
 		.from('user_cards')
 		.select('id', { count: 'exact', head: true })
 		.eq('card_id', card.id);
+	if (error) throw new Error('Impossible de vérifier les exemplaires : réessaie.');
 	if (count) throw new Error(`${count} exemplaire(s) existent : retire plutôt la carte du jeu.`);
-	check(await supabase.from('cards').delete().eq('id', card.id));
+	await deleteCardRow(card);
+}
+
+/**
+ * Supprime la ligne d'une carte et sa photo, sans recompter les exemplaires.
+ * La base refuse (23503) une carte encore possédée.
+ * @param {{ id: string, image_path: string | null }} card
+ */
+async function deleteCardRow(card) {
+	const res = await supabase.from('cards').delete().eq('id', card.id);
+	if (res.error?.code === '23503') {
+		throw new Error('Des joueurs possèdent cette carte : retire-la plutôt du jeu.');
+	}
+	check(res);
 	await removePhoto(card.image_path);
 }
 

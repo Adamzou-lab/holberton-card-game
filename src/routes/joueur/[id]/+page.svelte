@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import Card from '#lib/components/Card.svelte';
 	import TradeComposer from '#lib/components/TradeComposer.svelte';
-	import { game, withImageUrls } from '#lib/game.svelte.js';
+	import { game, refreshPendingTrades, withImageUrls } from '#lib/game.svelte.js';
 	import { relationWith } from '#lib/friend-logic.js';
 	import { loadFriendships, respondFriendRequest, sendFriendRequest } from '#lib/friends.js';
 	import { groupCopies } from '#lib/trade-logic.js';
@@ -80,7 +80,13 @@
 	/** @param {string | null} cardId */
 	function open(cardId) {
 		if (relation !== 'friend') {
-			sentNotice = `Les échanges se font entre amis : ajoute ${profile?.username} en ami d'abord.`;
+			noticeError = true;
+			sentNotice =
+				relation === 'outgoing'
+					? `Les échanges se font entre amis : ${profile?.username} n'a pas encore accepté ta demande.`
+					: relation === 'incoming'
+						? `Les échanges se font entre amis : accepte d'abord la demande de ${profile?.username}.`
+						: `Les échanges se font entre amis : ajoute ${profile?.username} en ami d'abord.`;
 			return;
 		}
 		wantCardId = cardId;
@@ -111,15 +117,20 @@
 		busy = true;
 		try {
 			await respondFriendRequest(incomingRequest.id, true);
-			friendships = await loadFriendships();
 			noticeError = false;
 			sentNotice = `Vous êtes maintenant amis avec ${profile?.username}.`;
 		} catch (e) {
 			sentNotice = /** @type {Error} */ (e).message;
 			noticeError = true;
-		} finally {
-			busy = false;
 		}
+		// Demande acceptée ou déjà annulée : on recharge la relation et la pastille dans tous les cas.
+		try {
+			friendships = await loadFriendships();
+		} catch {
+			// La relation sera rechargée à la prochaine visite.
+		}
+		refreshPendingTrades();
+		busy = false;
 	}
 
 	/** @param {boolean} gift */

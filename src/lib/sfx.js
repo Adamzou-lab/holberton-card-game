@@ -28,7 +28,8 @@ function audio() {
 	const AudioCtx = window.AudioContext ?? /** @type {any} */ (window).webkitAudioContext;
 	if (!AudioCtx) return null;
 	ctx ??= new AudioCtx();
-	if (ctx.state === 'suspended') ctx.resume();
+	// iOS peut laisser le contexte « interrupted » après un appel ou un verrouillage.
+	if (ctx.state !== 'running') ctx.resume();
 	return ctx;
 }
 

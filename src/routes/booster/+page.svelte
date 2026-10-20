@@ -1,5 +1,7 @@
 <script>
+	import { beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { onDestroy } from 'svelte';
 	import { fade, fly, scale } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import BoosterPack from '#lib/components/BoosterPack.svelte';
@@ -13,6 +15,9 @@
 	import {
 		buyBoosters,
 		game,
+		refreshBoosterStatus,
+		refreshProfile,
+		serverNow,
 		openBooster,
 		rarityLevel,
 		rarityOf,
@@ -228,7 +233,7 @@
 	function tear() {
 		const id = selected?.id;
 		if (locked || !id) return;
-		run(() => openBooster(id), 1);
+		run(() => openBooster(id), 1, false);
 	}
 
 	/**
@@ -238,41 +243,80 @@
 	function buy(count) {
 		const id = selected?.id;
 		if (!id) return;
-		run(() => buyBoosters(id, count), count);
+		run(() => buyBoosters(id, count), count, true);
+	}
+
+	/** La page a été quittée : les attentes en cours ne jouent plus ni son ni effet. */
+	let alive = true;
+	onDestroy(() => (alive = false));
+
+	// Pendant la montée et la déchirure, le tirage est déjà fait : on ne quitte pas la page.
+	beforeNavigate(({ cancel }) => {
+		if (phase === 'charging' || phase === 'torn') cancel();
+	});
+
+	/**
+	 * Rejette au bout de ms millisecondes (serveur qui ne répond plus).
+	 * @template T
+	 * @param {Promise<T>} promise
+	 * @param {number} ms
+	 * @returns {Promise<T>}
+	 */
+	function withTimeout(promise, ms) {
+		return Promise.race([
+			promise,
+			new Promise((_, reject) => setTimeout(() => reject({ timeout: true }), ms))
+		]);
 	}
 
 	/**
 	 * Ouverture commune : tirage côté serveur, puis déchirure et révélation de toutes les cartes.
 	 * @param {() => Promise<any[]>} draw
 	 * @param {number} count nombre de boosters ouverts
+	 * @param {boolean} paid boosters achetés en Hippo Coins
 	 */
-	async function run(draw, count) {
+	async function run(draw, count, paid) {
 		if (phase !== 'ready' || !selected?.available) return;
 		error = '';
 		phase = 'charging';
 		sfx.charge();
+		const coinsBefore = coins;
+		const freeBefore = game.nextBoosterAt <= serverNow();
 		try {
 			// La montée en tension dure au moins 1,1 s, même si le serveur répond plus vite.
-			const [drawn] = await Promise.all([draw(), wait(1100)]);
+			const [drawn] = await Promise.all([withTimeout(draw(), 20_000), wait(1100)]);
+			if (!alive) return;
 			cards = await withImageUrls(markNewCharacters(sortForReveal(drawn, game.rarities)));
 			packs = count;
 		} catch (e) {
+			if (!alive) return;
 			phase = 'ready';
+			const hint = /** @type {any} */ (e)?.hint;
+			// Réponse perdue ou trop lente (pas un refus explicite du serveur) : le tirage a peut-être
+			// eu lieu, on le vérifie.
+			await Promise.all([refreshProfile(), refreshBoosterStatus()]);
+			const consumed =
+				!hint &&
+				(paid
+					? (game.profile?.hippo_coins ?? coinsBefore) < coinsBefore
+					: freeBefore && game.nextBoosterAt > serverNow());
 			// Le paquet à moitié déchiré revient à son état initial.
 			packKey += 1;
-			const hint = /** @type {any} */ (e)?.hint;
-			error =
-				hint === 'cooldown'
-					? "Ton prochain booster n'est pas encore prêt."
-					: hint === 'not_enough_coins'
-						? "Tu n'as pas assez d'Hippo Coins."
-						: hint === 'empty_catalog'
-							? "Aucune carte n'est encore disponible."
-							: hint === 'unknown_booster'
-								? "Ce booster n'est pas ouvert pour le moment."
-								: hint === 'bad_count'
-									? 'Entre 1 et 5 boosters à la fois.'
-									: "Le booster n'a pas pu être ouvert. Réessaie dans un instant.";
+			error = consumed
+				? "Ton booster a bien été ouvert, mais l'affichage n'a pas pu suivre : tes cartes sont dans ta collection."
+				: /** @type {any} */ (e)?.timeout
+					? 'Le serveur met du temps à répondre. Réessaie dans un instant.'
+					: hint === 'cooldown'
+						? "Ton prochain booster n'est pas encore prêt."
+						: hint === 'not_enough_coins'
+							? "Tu n'as pas assez d'Hippo Coins."
+							: hint === 'empty_catalog'
+								? "Aucune carte n'est encore disponible."
+								: hint === 'unknown_booster'
+									? "Ce booster n'est pas ouvert pour le moment."
+									: hint === 'bad_count'
+										? 'Entre 1 et 5 boosters à la fois.'
+										: "Le booster n'a pas pu être ouvert. Réessaie dans un instant.";
 			return;
 		}
 		sfx.tear();
@@ -314,12 +358,16 @@
 				sfx.rumble(tier >= 5 ? 1.2 : 0.8);
 				await wait(fx.suspenseMs);
 				suspense = false;
+				if (!alive) return;
 			}
 			flipMs = reduced ? 260 : fx.flipMs;
 			flipped = true;
 			sfx.flip();
 			await wait(flipMs * REVEAL_AT);
+			if (!alive) return;
 			revealEffects(card, tier);
+			// Une touche pendant la fin du retournement ne fait pas sauter la carte.
+			await wait(flipMs * (1 - REVEAL_AT));
 			busy = false;
 			return;
 		}
@@ -452,7 +500,10 @@
 			cancelPaid();
 			return;
 		}
-		if (phase !== 'reveal') return;
+		if (phase !== 'reveal' || e.repeat) return;
+		// Un bouton qui a le focus (Tout révéler, Passer, son) garde son action.
+		const target = /** @type {HTMLElement | null} */ (e.target);
+		if ((e.key === ' ' || e.key === 'Enter') && target?.closest?.('button, a, input')) return;
 		if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
 			e.preventDefault();
 			advance();

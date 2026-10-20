@@ -4,6 +4,7 @@ import {
 	deName,
 	formatCountdown,
 	initials,
+	parseDate,
 	sortForReveal,
 	timeAgo
 } from './format.js';
@@ -65,5 +66,14 @@ describe('deName', () => {
 		expect(deName('Adam')).toBe("d'Adam");
 		expect(deName('Erwan')).toBe("d'Erwan");
 		expect(deName('Noham')).toBe('de Noham');
+	});
+});
+
+describe('parseDate', () => {
+	it('lit les dates de la base avec 6 décimales', () => {
+		expect(parseDate('2026-10-20T10:00:00.123456+00:00').getTime()).toBe(
+			Date.UTC(2026, 9, 20, 10, 0, 0, 123)
+		);
+		expect(parseDate('2026-10-20 10:00:00+00').getTime()).toBe(Date.UTC(2026, 9, 20, 10));
 	});
 });

@@ -1,4 +1,5 @@
 <script>
+	import { untrack } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import TradeComposer from '#lib/components/TradeComposer.svelte';
 	import { isValidNickname, normalizeNickname, splitFriendships } from '#lib/friend-logic.js';
@@ -18,6 +19,7 @@
 	let rows = $state(/** @type {import('#lib/friend-logic.js').Friendship[]} */ ([]));
 	let loading = $state(true);
 	let error = $state('');
+	let loadFailed = $state(false);
 	let notice = $state('');
 	let busy = $state(/** @type {string | null} */ (null));
 
@@ -32,10 +34,12 @@
 
 	async function load() {
 		error = '';
+		loadFailed = false;
 		try {
 			rows = await loadFriendships();
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
+			loadFailed = true;
 		} finally {
 			loading = false;
 		}
@@ -46,19 +50,29 @@
 		if (uid) load();
 	});
 
+	// Une nouvelle demande d'ami arrive (pastille mise à jour chaque minute) : on recharge la liste.
+	let seenPending = -1;
+	$effect(() => {
+		const n = game.pendingFriends;
+		if (seenPending >= 0 && n !== seenPending) untrack(load);
+		seenPending = n;
+	});
+
 	/** @param {string} key @param {() => Promise<unknown>} action */
 	async function run(key, action) {
 		busy = key;
 		error = '';
 		notice = '';
+		let failure = '';
 		try {
 			await action();
-			await load();
 		} catch (e) {
-			error = /** @type {Error} */ (e).message;
-		} finally {
-			busy = null;
+			failure = /** @type {Error} */ (e).message;
 		}
+		// Même en cas d'échec (demande déjà annulée par exemple), on recharge pour coller au serveur.
+		await load();
+		if (failure) error = failure;
+		busy = null;
 	}
 
 	function add(/** @type {SubmitEvent} */ e) {
@@ -199,7 +213,9 @@
 
 		<section class="block">
 			<h2>Mes amis <span class="mono dim">{split.friends.length}</span></h2>
-			{#if !split.friends.length}
+			{#if loadFailed}
+				<p class="muted">Ta liste d'amis n'a pas pu être chargée.</p>
+			{:else if !split.friends.length}
 				<p class="muted">
 					Pas encore d'ami. Ajoute quelqu'un avec son pseudo pour pouvoir échanger.
 				</p>

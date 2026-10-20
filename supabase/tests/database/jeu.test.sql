@@ -63,6 +63,8 @@ do $$
 begin
   perform set_config('t.a1', (select id::text from public.user_cards
     where owner_id = '00000000-0000-4000-8000-000000000002' order by id limit 1), true);
+  perform set_config('t.a2', (select id::text from public.user_cards
+    where owner_id = '00000000-0000-4000-8000-000000000002' order by id offset 1 limit 1), true);
   perform set_config('t.b1', (select id::text from public.user_cards
     where owner_id = '00000000-0000-4000-8000-000000000003' order by id limit 1), true);
 end
@@ -81,11 +83,11 @@ select throws_ok(
 
 do $$
 begin
-  -- Échange 1 : a1 contre b1. Échange 2 : a1 offert en cadeau (deviendra invalide).
+  -- Échange 1 : a1 contre b1. Échange 2 : a2 contre b1 (deviendra invalide : b1 aura changé de main).
   perform set_config('t.trade1', public.propose_trade('00000000-0000-4000-8000-000000000003',
     array[current_setting('t.a1')::uuid], array[current_setting('t.b1')::uuid])::text, true);
   perform set_config('t.trade2', public.propose_trade('00000000-0000-4000-8000-000000000003',
-    array[current_setting('t.a1')::uuid], '{}')::text, true);
+    array[current_setting('t.a2')::uuid], array[current_setting('t.b1')::uuid])::text, true);
 end
 $$;
 

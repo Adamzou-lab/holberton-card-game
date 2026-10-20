@@ -37,6 +37,8 @@
 	const top = $derived(isTopRarity(card.rarity_id));
 	const letter = $derived((rarity?.name ?? '?').charAt(0).toUpperCase());
 	const hasStats = $derived(card.stat_1 != null || card.stat_2 != null);
+	/** Image qui n'a pas pu se charger : on affiche les initiales à la place. */
+	let brokenUrl = $state(/** @type {string | null} */ (null));
 	/** Symbole de série : le booster d'où vient la carte. */
 	const set = $derived(boosterOf(card.booster_id));
 
@@ -82,8 +84,13 @@
 			<!-- Recto : photo pleine carte, nom en haut, rareté en bas -->
 			<div class="face front">
 				<div class="art">
-					{#if card.image_url}
-						<img src={card.image_url} alt="" draggable="false" />
+					{#if card.image_url && brokenUrl !== card.image_url}
+						<img
+							src={card.image_url}
+							alt=""
+							draggable="false"
+							onerror={() => (brokenUrl = card.image_url ?? null)}
+						/>
 					{:else}
 						<span class="seahorse ghost-mark"></span>
 						<span class="initials">{initials(card.name)}</span>
