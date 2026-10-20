@@ -1,7 +1,7 @@
 -- Tests de l'accueil : fil des gros tirages et podium des collectionneurs.
 -- Joueur A : ...0002, joueur B : ...0003. Cartes du seed : Adam mythique, Noham légendaire, Niko commune.
 begin;
-select plan(7);
+select plan(9);
 
 delete from public.trades;
 delete from public.booster_openings;
@@ -51,6 +51,19 @@ select set_config('request.jwt.claims',
 select is((select player_id from public.recent_big_pulls() where rarity_id = 'mythique'),
   '00000000-0000-4000-8000-000000000002'::uuid,
   'un tirage reste attribué à son auteur après un échange');
+
+-- Pas de spoil : A ne possède pas la Légendaire de Noham tirée par B, il n'en voit que la rareté.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+select is((select name from public.recent_big_pulls() where rarity_id = 'legendaire'), null,
+  'une carte qu''on ne possède pas reste cachée dans le fil');
+reset role;
+insert into public.user_cards (owner_id, card_id, obtained_via)
+select '00000000-0000-4000-8000-000000000002', card_id, 'admin'
+  from public.user_cards where id = '40000000-0000-4000-8000-000000000003';
+set local role authenticated;
+select is((select name from public.recent_big_pulls() where rarity_id = 'legendaire'), 'Noham',
+  'une carte qu''on possède s''affiche dans le fil');
 
 set local role anon;
 select throws_ok('select * from public.recent_big_pulls()', '42501', null,

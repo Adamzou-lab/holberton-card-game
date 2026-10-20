@@ -97,11 +97,11 @@
 		]);
 		// Sur une erreur, le fil et le podium précédents restent affichés.
 		if (pullsRes.error || topRes.error) return;
-		// Un personnage jamais rencontré reste un mystère, même dans le fil.
-		const list = /** @type {Pull[]} */ (pullsRes.data ?? []).map((p) => {
-			const known = met.has(p.character_id) || p.player_id === uid;
-			return { ...p, known, image_path: known ? p.image_path : null };
-		});
+		// Pas de spoil : le serveur ne donne le nom et la photo que des cartes qu'on possède.
+		const list = /** @type {Pull[]} */ (pullsRes.data ?? []).map((p) => ({
+			...p,
+			known: p.name != null
+		}));
 		pulls = await withImageUrls(list);
 		top = /** @type {Collector[]} */ (topRes.data ?? []);
 	}
@@ -457,7 +457,7 @@
 							{boosterOf(p.booster_id)?.name}
 						</p>
 					{/if}
-					<p class="pull-name">{p.known ? p.name : 'Personnage mystère'}</p>
+					<p class="pull-name">{p.known ? p.name : 'Carte mystère'}</p>
 					<a
 						class="pull-player"
 						href={p.player_id === uid ? '/collection' : `/joueur/${p.player_id}`}
