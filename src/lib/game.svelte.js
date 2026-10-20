@@ -32,7 +32,9 @@ import { supabase } from './supabase.js';
  *   boosterPrice: number,
  *   nextBoosterAt: number,
  *   pityLeft: number | null,
- *   clockOffset: number
+ *   clockOffset: number,
+ *   loadError: string,
+ *   catalogLoaded: boolean
  * }} GameState
  */
 
@@ -62,7 +64,11 @@ export const game = $state({
 	/** Boosters restants avant la garantie de la rareté la plus haute (null : désactivée). */
 	pityLeft: null,
 	/** Écart serveur moins navigateur, en ms. */
-	clockOffset: 0
+	clockOffset: 0,
+	/** Message à afficher si le jeu n'a pas pu se charger (réseau, serveur). */
+	loadError: '',
+	/** Vrai dès que la liste des boosters a été chargée : avant, on ne sait pas s'ils sont fermés. */
+	catalogLoaded: false
 });
 
 let started = false;
@@ -70,6 +76,10 @@ let started = false;
 export function startGame() {
 	if (started) return;
 	started = true;
+	// Si le serveur ne répond pas du tout, on le dit au lieu de laisser tourner le chargement.
+	setTimeout(() => {
+		if (!game.ready) game.loadError = 'Le jeu met du temps à répondre.';
+	}, 10_000);
 	supabase.auth.onAuthStateChange((_event, session) => {
 		game.session = session;
 		// supabase-js déconseille d'appeler l'API dans ce rappel : on diffère.
@@ -80,21 +90,32 @@ export function startGame() {
 async function refresh() {
 	if (!game.session) {
 		game.profile = null;
+		game.loadError = '';
 		game.ready = true;
 		return;
 	}
 	const uid = game.session.user.id;
-	const [profile] = await Promise.all([
-		supabase.from('profiles').select('*').eq('id', uid).single(),
-		refreshCatalog(),
-		refreshBoosterStatus(),
-		refreshPendingTrades()
-	]);
-	game.profile = profile.data;
+	try {
+		const [profile, catalogOk] = await Promise.all([
+			supabase.from('profiles').select('*').eq('id', uid).single(),
+			refreshCatalog(),
+			refreshBoosterStatus(),
+			refreshPendingTrades()
+		]);
+		if (profile.error || !profile.data) throw new Error('profil');
+		game.profile = profile.data;
+		// Chargé, même lentement : le bandeau d'attente disparaît, sauf si le catalogue a échoué.
+		game.loadError = catalogOk ? '' : 'Le jeu ne répond pas pour le moment.';
+	} catch {
+		game.loadError = 'Le jeu ne répond pas pour le moment.';
+	}
 	game.ready = true;
 }
 
-/** Raretés, catégories, boosters et noms des stats, à recharger après une modification dans l'administration. */
+/**
+ * Raretés, catégories, boosters et noms des stats, à recharger après une modification dans l'administration.
+ * @returns {Promise<boolean>} faux si une partie n'a pas pu être chargée
+ */
 export async function refreshCatalog() {
 	const [rarities, categories, boosters, settings] = await Promise.all([
 		supabase.from('rarities').select('*').order('sort_order'),
@@ -105,15 +126,22 @@ export async function refreshCatalog() {
 			.select('stat_labels, max_trade_items, booster_cooldown, booster_price')
 			.single()
 	]);
-	game.rarities = rarities.data ?? [];
-	game.categories = categories.data ?? [];
-	game.boosters = boosters.data ?? [];
+	// En cas d'erreur, on garde le catalogue déjà chargé plutôt que de l'effacer.
+	const ok = !rarities.error && !categories.error && !boosters.error && !settings.error;
+	if (!ok) game.loadError = 'Le jeu ne répond pas pour le moment.';
+	if (!rarities.error) game.rarities = rarities.data ?? [];
+	if (!categories.error) game.categories = categories.data ?? [];
+	if (!boosters.error) {
+		game.boosters = boosters.data ?? [];
+		game.catalogLoaded = true;
+	}
 	if (settings.data?.stat_labels) game.statLabels = settings.data.stat_labels;
 	if (settings.data?.max_trade_items) game.maxTradeItems = settings.data.max_trade_items;
 	if (settings.data?.booster_price) game.boosterPrice = settings.data.booster_price;
 	if (settings.data?.booster_cooldown != null) {
 		game.boosterCooldownMs = intervalToHours(settings.data.booster_cooldown) * 3600 * 1000;
 	}
+	return ok;
 }
 
 export async function refreshPendingTrades() {

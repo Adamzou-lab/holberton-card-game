@@ -128,7 +128,7 @@
 	});
 	const featuredColor = $derived(featured?.color ?? '#e1003c');
 	/** Aucun booster actif : l'admin a fermé l'ouverture (avant un lancement par exemple). */
-	const closed = $derived(boosters.length === 0);
+	const closed = $derived(game.catalogLoaded && boosters.length === 0);
 
 	// Vitrine « Choisis ton booster » : les boosters ouverts, ou tous en « bientôt » si c'est fermé.
 	const shelf = $derived(

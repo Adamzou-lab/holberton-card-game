@@ -96,6 +96,13 @@
 	</header>
 {/if}
 
+{#if game.loadError}
+	<div class="load-error" role="alert">
+		<span>{game.loadError} Vérifie ta connexion, puis réessaie.</span>
+		<button class="chip" onclick={() => location.reload()}>réessayer</button>
+	</div>
+{/if}
+
 <main>
 	{#if game.ready}
 		{@render children()}
@@ -328,6 +335,18 @@
 		margin: 0 auto;
 	}
 
+	.load-error {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		padding: 10px 16px;
+		background: rgb(225 0 60 / 14%);
+		border-bottom: 1px solid rgb(225 0 60 / 40%);
+		color: #ffb3c2;
+		font-size: 0.88rem;
+	}
 	.coins {
 		padding: 5px 11px;
 		border-radius: var(--r-pill);

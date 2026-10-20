@@ -23,6 +23,7 @@
 	let composing = $state(false);
 	let wantCardId = $state(/** @type {string | null} */ (null));
 	let sentNotice = $state('');
+	let noticeError = $state(false);
 	let friendships = $state(/** @type {import('#lib/friend-logic.js').Friendship[]} */ ([]));
 	let busy = $state(false);
 
@@ -36,6 +37,12 @@
 	async function load(/** @type {string} */ playerId) {
 		loading = true;
 		error = '';
+		// Adresse mal formée : pas la peine d'interroger la base, le joueur n'existe pas.
+		if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(playerId)) {
+			profile = null;
+			loading = false;
+			return;
+		}
 		try {
 			const [p, copies, rows] = await Promise.all([
 				loadProfile(playerId),
@@ -54,8 +61,8 @@
 			// Arrivée depuis « Qui l'a ? » : on ouvre directement l'offre avec la carte voulue.
 			const wanted = page.url.searchParams.get('carte');
 			if (wanted && groups.some((x) => x.card.id === wanted)) open(wanted);
-		} catch (e) {
-			error = /** @type {Error} */ (e).message;
+		} catch {
+			error = 'Impossible de charger ce joueur. Réessaie dans un instant.';
 		} finally {
 			loading = false;
 		}
@@ -85,6 +92,7 @@
 		busy = true;
 		try {
 			const result = await sendFriendRequest(profile.nickname);
+			noticeError = false;
 			sentNotice =
 				result === 'accepted'
 					? `Vous êtes maintenant amis avec ${profile.username} : vous pouvez échanger.`
@@ -92,6 +100,7 @@
 			friendships = await loadFriendships();
 		} catch (e) {
 			sentNotice = /** @type {Error} */ (e).message;
+			noticeError = true;
 		} finally {
 			busy = false;
 		}
@@ -103,9 +112,11 @@
 		try {
 			await respondFriendRequest(incomingRequest.id, true);
 			friendships = await loadFriendships();
+			noticeError = false;
 			sentNotice = `Vous êtes maintenant amis avec ${profile?.username}.`;
 		} catch (e) {
 			sentNotice = /** @type {Error} */ (e).message;
+			noticeError = true;
 		} finally {
 			busy = false;
 		}
@@ -165,7 +176,7 @@
 		</header>
 
 		{#if sentNotice}
-			<p class="msg ok" role="status">
+			<p class="msg" class:ok={!noticeError} class:error={noticeError} role="status">
 				{sentNotice}
 			</p>
 		{/if}

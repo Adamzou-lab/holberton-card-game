@@ -80,7 +80,13 @@
 	const have = $derived(versions.filter((v) => counts.has(v.id)).length);
 	/** Fiche verrouillée tant que le joueur n'a aucune carte de ce personnage. */
 	const known = $derived(have > 0);
-	const shownName = $derived(known ? character?.name : 'Personnage mystère');
+	const shownName = $derived(
+		!character || !versions.length
+			? 'Personnage introuvable'
+			: known
+				? character.name
+				: 'Personnage mystère'
+	);
 </script>
 
 <svelte:head>

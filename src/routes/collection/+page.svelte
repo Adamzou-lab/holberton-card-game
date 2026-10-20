@@ -36,6 +36,7 @@
 	);
 
 	async function load(/** @type {string} */ uid) {
+		error = '';
 		const [cardsRes, charactersRes, mineRes] = await Promise.all([
 			supabase
 				.from('cards')

@@ -37,6 +37,8 @@
 	}
 	let selectedId = $state(page.url.searchParams.get('b') ?? storedBooster() ?? 'holberton');
 	const choices = $derived(game.boosters.filter((b) => b.is_active));
+	/** Tous les boosters fermés (et pas seulement pas encore chargés). */
+	const closedAll = $derived(game.catalogLoaded && !choices.length);
 	const selected = $derived(
 		choices.find((b) => b.id === selectedId) ?? choices.find((b) => b.available) ?? choices[0]
 	);
@@ -256,6 +258,8 @@
 			packs = count;
 		} catch (e) {
 			phase = 'ready';
+			// Le paquet à moitié déchiré revient à son état initial.
+			packKey += 1;
 			const hint = /** @type {any} */ (e)?.hint;
 			error =
 				hint === 'cooldown'
@@ -264,7 +268,11 @@
 						? "Tu n'as pas assez d'Hippo Coins."
 						: hint === 'empty_catalog'
 							? "Aucune carte n'est encore disponible."
-							: "Le booster n'a pas pu être ouvert. Réessaie dans un instant.";
+							: hint === 'unknown_booster'
+								? "Ce booster n'est pas ouvert pour le moment."
+								: hint === 'bad_count'
+									? 'Entre 1 et 5 boosters à la fois.'
+									: "Le booster n'a pas pu être ouvert. Réessaie dans un instant.";
 			return;
 		}
 		sfx.tear();
@@ -426,6 +434,7 @@
 
 	function restart() {
 		phase = 'ready';
+		wanted = 1;
 		cards = [];
 		rays = null;
 		banner = null;
@@ -523,7 +532,7 @@
 		</div>
 		<div class="bar-right">
 			<span class="chip mono" class:ready={!locked}>
-				{!choices.length ? 'fermé' : locked ? formatCountdown(remaining) : '1 booster prêt'}
+				{closedAll ? 'fermé' : locked ? formatCountdown(remaining) : '1 booster prêt'}
 			</span>
 			<span class="chip mono coins">{formatCoins(coins)}</span>
 			<button class="chip mono" onclick={toggleSound} aria-pressed={!muted}>
@@ -584,17 +593,19 @@
 				<div class="controls" class:hidden={phase !== 'ready'}>
 					{#if selected?.tagline}<p class="tagline">{selected.tagline}</p>{/if}
 					<p class="hint mono">
-						{!choices.length
-							? 'Les boosters sont fermés pour le moment : ils ouvrent très bientôt'
-							: !selected?.available
-								? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
-								: free
-									? 'Glisse le doigt le long du haut pour déchirer'
-									: canOpen
-										? locked
-											? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
-											: 'Le premier est gratuit, les suivants se paient en Hippo Coins'
-										: `Prochain gratuit dans ${formatCountdown(remaining)}`}
+						{!game.catalogLoaded
+							? 'Chargement des boosters...'
+							: closedAll
+								? 'Les boosters sont fermés pour le moment : ils ouvrent très bientôt'
+								: !selected?.available
+									? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
+									: free
+										? 'Glisse le doigt le long du haut pour déchirer'
+										: canOpen
+											? locked
+												? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
+												: `Ces ${amount} boosters se paient en Hippo Coins : ton booster gratuit reste à ouvrir à part avec ×1`
+											: `Prochain gratuit dans ${formatCountdown(remaining)}`}
 					</p>
 					{#if selected?.available && amounts.length > 1}
 						<div class="qty" role="group" aria-label="Nombre de boosters à ouvrir">
@@ -610,7 +621,7 @@
 					<button class="open-btn" class:paid={!free} disabled={!canOpen} onclick={open}>
 						<span class="open-main">{amount > 1 ? `Ouvrir ×${amount}` : 'Ouvrir'}</span>
 						<span class="open-side mono">
-							{!choices.length
+							{closedAll
 								? 'fermé'
 								: !selected?.available
 									? 'bientôt'
@@ -847,7 +858,7 @@
 				<p class="muted-line">
 					{locked
 						? `Ton booster gratuit revient dans ${formatCountdown(remaining)}.`
-						: 'Le booster gratuit ne compte que pour un seul booster à la fois.'}
+						: 'Ton booster gratuit reste disponible : ouvre-le à part avec ×1.'}
 				</p>
 				<p class="mono balance">
 					Ton solde : {formatCoins(coins)} → {formatCoins(

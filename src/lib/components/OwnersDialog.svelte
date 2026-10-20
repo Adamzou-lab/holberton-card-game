@@ -16,16 +16,22 @@
 	let owners = $state(/** @type {any[] | null} */ (null));
 	let friendships = $state(/** @type {import('#lib/friend-logic.js').Friendship[]} */ ([]));
 	let requested = $state(/** @type {Set<string>} */ (new Set()));
+	let loadFailed = $state(false);
+	let friendError = $state('');
 
 	$effect(() => {
 		const id = card.id;
 		owners = null;
+		loadFailed = false;
 		Promise.all([loadOwners(id, game.session?.user.id ?? ''), loadFriendships()])
 			.then(([list, rows]) => {
 				friendships = rows;
 				owners = list;
 			})
-			.catch(() => (owners = []));
+			.catch(() => {
+				loadFailed = true;
+				owners = [];
+			});
 	});
 
 	/** @param {string} playerId */
@@ -33,13 +39,14 @@
 
 	/** @param {{ id: string, nickname: string }} owner */
 	async function addFriend(owner) {
+		friendError = '';
 		try {
 			await sendFriendRequest(owner.nickname);
+			requested = new Set([...requested, owner.id]);
 			friendships = await loadFriendships();
-		} catch {
-			// Déjà demandé ou pseudo introuvable : on affiche la demande comme envoyée.
+		} catch (e) {
+			friendError = /** @type {Error} */ (e).message;
 		}
-		requested = new Set([...requested, owner.id]);
 	}
 </script>
 
@@ -65,6 +72,8 @@
 		<h2>Qui la possède ?</h2>
 		{#if owners === null}
 			<p class="muted">Recherche...</p>
+		{:else if loadFailed}
+			<p class="error" role="alert">Impossible de charger la liste. Réessaie dans un instant.</p>
 		{:else if !owners.length}
 			<p class="muted">Personne ne l'a encore. Elle peut sortir dans un booster.</p>
 		{:else}
@@ -98,6 +107,7 @@
 				{/each}
 			</ul>
 		{/if}
+		{#if friendError}<p class="error" role="alert">{friendError}</p>{/if}
 		<button class="btn ghost" onclick={() => onclose()}>Fermer</button>
 	</div>
 </div>
@@ -193,6 +203,10 @@
 		text-transform: uppercase;
 		color: var(--acc2);
 		text-decoration: none;
+	}
+	.error {
+		margin: 0;
+		color: #ff8fa3;
 	}
 	.muted {
 		color: var(--muted);
