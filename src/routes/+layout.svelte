@@ -3,7 +3,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
-	import { game, refreshPendingTrades, signOut, startGame } from '#lib/game.svelte.js';
+	import Announcements from '#lib/components/Announcements.svelte';
+	import {
+		game,
+		refreshAnnouncements,
+		refreshPendingTrades,
+		signOut,
+		startGame
+	} from '#lib/game.svelte.js';
 	import { isMuted, setMuted } from '#lib/sfx.js';
 
 	let { children } = $props();
@@ -20,7 +27,11 @@
 	});
 	$effect(() => {
 		if (!game.session) return;
-		const timer = setInterval(refreshPendingTrades, 60_000);
+		// Les annonces programmées (qui commencent plus tard) apparaissent ainsi dans la minute.
+		const timer = setInterval(() => {
+			refreshPendingTrades();
+			refreshAnnouncements();
+		}, 60_000);
 		return () => clearInterval(timer);
 	});
 
@@ -97,6 +108,8 @@
 		</div>
 	</header>
 {/if}
+
+{#if game.session}<Announcements />{/if}
 
 {#if game.loadError}
 	<div class="load-error" role="alert">

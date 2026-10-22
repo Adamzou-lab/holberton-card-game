@@ -265,6 +265,31 @@
 </section>
 
 <div class="chips">
+	{#if (game.profile?.gift_boosters ?? 0) > 0}
+		<a class="chip action" href="/booster" style:--cc="#2fb36b">
+			<i>{@render icon('pack')}</i>
+			<b class="mono">{game.profile?.gift_boosters}</b>
+			<span
+				>booster{(game.profile?.gift_boosters ?? 0) > 1 ? 's' : ''} offert{(game.profile
+					?.gift_boosters ?? 0) > 1
+					? 's'
+					: ''}</span
+			>
+			<em>Ouvrir</em>
+		</a>
+	{/if}
+	{#if game.announcements.length}
+		<button
+			class="chip action"
+			style:--cc="var(--acc2)"
+			onclick={() => (game.showAnnouncements = true)}
+		>
+			<i>{@render icon('star')}</i>
+			<b class="mono">{game.announcements.length}</b>
+			<span>annonce{game.announcements.length > 1 ? 's' : ''} en cours</span>
+			<em>Voir</em>
+		</button>
+	{/if}
 	<a class="chip" href="/booster" style:--cc="var(--gold)">
 		<i>{@render icon('pack')}</i>
 		<b class="mono">{closed ? 'fermé' : ready ? 'prêt' : formatCountdown(remaining)}</b>
@@ -653,7 +678,12 @@
 		text-decoration: none;
 		font-size: 0.85rem;
 	}
-	a.chip:hover {
+	button.chip {
+		font: inherit;
+		cursor: pointer;
+	}
+	a.chip:hover,
+	button.chip:hover {
 		border-color: color-mix(in srgb, var(--cc) 50%, var(--line2));
 	}
 	.chip i {

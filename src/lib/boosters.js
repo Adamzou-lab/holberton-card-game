@@ -6,11 +6,16 @@ import { dropChances } from './admin.js';
  * Renvoie une liste vide pour un booster secret (raretés inconnues).
  * @param {{ id: string, name: string, color: string, drop_weight: number }[]} rarities triées
  * @param {string[] | null | undefined} rarityIds raretés présentes dans le booster
- * @returns {{ id: string, name: string, color: string, pct: string }[]}
+ * @param {(rarityId: string) => number} [multiplierOf] événement de taux en cours (1 par défaut)
+ * @returns {{ id: string, name: string, color: string, pct: string, boosted: boolean }[]}
  */
-export function boosterOdds(rarities, rarityIds) {
+export function boosterOdds(rarities, rarityIds, multiplierOf = () => 1) {
 	if (!rarityIds?.length) return [];
-	const chances = dropChances(rarities, new Map(rarityIds.map((id) => [id, 1])));
+	const weighted = rarities.map((r) => ({
+		...r,
+		drop_weight: Number(r.drop_weight) * multiplierOf(r.id)
+	}));
+	const chances = dropChances(weighted, new Map(rarityIds.map((id) => [id, 1])));
 	return rarities
 		.filter((r) => chances.get(r.id) != null)
 		.map((r) => {
@@ -19,7 +24,8 @@ export function boosterOdds(rarities, rarityIds) {
 				id: r.id,
 				name: r.name,
 				color: r.color,
-				pct: pct.toLocaleString('fr-FR', { maximumFractionDigits: pct < 10 ? 1 : 0 })
+				pct: pct.toLocaleString('fr-FR', { maximumFractionDigits: pct < 10 ? 1 : 0 }),
+				boosted: multiplierOf(r.id) > 1
 			};
 		});
 }

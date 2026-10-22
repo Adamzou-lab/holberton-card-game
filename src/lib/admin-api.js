@@ -14,6 +14,14 @@ import { refreshCatalog } from './game.svelte.js';
  *   id: string, name: string, color: string, tagline: string | null, is_secret: boolean,
  *   is_active: boolean, sort_order: number
  * }} BoosterRow
+ * @typedef {{
+ *   id: string, title: string, body: string, gift_boosters: number, starts_at: string,
+ *   ends_at: string | null, created_at: string
+ * }} AnnouncementRow
+ * @typedef {{
+ *   id: string, name: string, rarity_id: string, multiplier: number, starts_at: string,
+ *   ends_at: string, created_at: string
+ * }} RateEventRow
  */
 
 const BUCKET = 'card-images';
@@ -238,5 +246,89 @@ export async function saveSettings(s) {
 			})
 			.eq('id', true)
 	);
+	await refreshCatalog();
+}
+
+/**
+ * Annonces, événements de taux, et nombre de joueurs ayant récupéré le cadeau de chaque annonce.
+ * @returns {Promise<{
+ *   announcements: AnnouncementRow[], rateEvents: RateEventRow[], claims: Map<string, number>
+ * }>}
+ */
+export async function loadEvents() {
+	const [announcements, rateEvents, claimed] = await Promise.all([
+		supabase.from('announcements').select('*').order('starts_at', { ascending: false }),
+		supabase.from('rate_events').select('*').order('starts_at', { ascending: false }),
+		supabase.from('announcement_claims').select('announcement_id')
+	]);
+	for (const res of [announcements, rateEvents, claimed]) check(res);
+	/** @type {Map<string, number>} */
+	const claims = new Map();
+	for (const c of claimed.data ?? []) {
+		claims.set(c.announcement_id, (claims.get(c.announcement_id) ?? 0) + 1);
+	}
+	return {
+		announcements: /** @type {AnnouncementRow[]} */ (announcements.data ?? []),
+		rateEvents: /** @type {RateEventRow[]} */ (rateEvents.data ?? []),
+		claims
+	};
+}
+
+/**
+ * Crée une annonce, ou modifie celle dont l'id est fourni. Les dates sont au format ISO.
+ * @param {{
+ *   id?: string, title: string, body: string, gift_boosters: number, starts_at: string,
+ *   ends_at: string | null
+ * }} a
+ */
+export async function saveAnnouncement(a) {
+	const row = {
+		title: a.title.trim(),
+		body: a.body.trim(),
+		gift_boosters: a.gift_boosters,
+		starts_at: a.starts_at,
+		ends_at: a.ends_at || null
+	};
+	check(
+		a.id
+			? await supabase.from('announcements').update(row).eq('id', a.id)
+			: await supabase.from('announcements').insert(row)
+	);
+}
+
+/**
+ * Supprime une annonce. Les cadeaux déjà récupérés restent acquis.
+ * @param {string} id
+ */
+export async function deleteAnnouncement(id) {
+	check(await supabase.from('announcements').delete().eq('id', id));
+}
+
+/**
+ * Crée un événement de taux, ou modifie celui dont l'id est fourni. Les dates sont au format ISO.
+ * @param {{
+ *   id?: string, name: string, rarity_id: string, multiplier: number, starts_at: string,
+ *   ends_at: string
+ * }} e
+ */
+export async function saveRateEvent(e) {
+	const row = {
+		name: e.name.trim(),
+		rarity_id: e.rarity_id,
+		multiplier: e.multiplier,
+		starts_at: e.starts_at,
+		ends_at: e.ends_at
+	};
+	check(
+		e.id
+			? await supabase.from('rate_events').update(row).eq('id', e.id)
+			: await supabase.from('rate_events').insert(row)
+	);
+	await refreshCatalog();
+}
+
+/** @param {string} id */
+export async function deleteRateEvent(id) {
+	check(await supabase.from('rate_events').delete().eq('id', id));
 	await refreshCatalog();
 }

@@ -14,6 +14,8 @@
 	import { markNewCharacters } from '#lib/characters.js';
 	import {
 		buyBoosters,
+		openGiftBooster,
+		rateMultiplier,
 		game,
 		refreshBoosterStatus,
 		refreshProfile,
@@ -87,8 +89,11 @@
 	let wanted = $state(1);
 	const amount = $derived(Math.max(...amounts.filter((n) => n <= wanted), 1));
 	const free = $derived(!locked && amount === 1);
-	const cost = $derived(free ? 0 : amount * game.boosterPrice);
-	const canOpen = $derived(!!selected?.available && (free || coins >= cost));
+	// Boosters offerts (cadeaux des annonces) : utilisés après le gratuit, avant les Hippo Coins.
+	const gifts = $derived(game.profile?.gift_boosters ?? 0);
+	const useGift = $derived(!free && amount === 1 && gifts > 0);
+	const cost = $derived(free || useGift ? 0 : amount * game.boosterPrice);
+	const canOpen = $derived(!!selected?.available && (free || useGift || coins >= cost));
 
 	// Confirmation avant un booster payant (désactivable, retenu sur cet appareil).
 	const WARN = 'hcg-paid-warning';
@@ -158,7 +163,16 @@
 	});
 
 	// Chance de chaque rareté sur une carte, pour le booster choisi (rien pour un booster secret).
-	const odds = $derived(boosterOdds(game.rarities, selected?.rarity_ids));
+	const odds = $derived(
+		boosterOdds(game.rarities, selected?.rarity_ids, (id) => rateMultiplier(id, clock.now))
+	);
+	/** Événements de taux en cours, annoncés au-dessus des chances. */
+	const liveEvents = $derived(
+		game.rateEvents.filter(
+			(e) =>
+				new Date(e.starts_at).getTime() <= clock.now && new Date(e.ends_at).getTime() > clock.now
+		)
+	);
 
 	// Couleur d'ambiance de la scène : celle de la rareté dès qu'elle dépasse commune.
 	const ambient = $derived.by(() => {
@@ -200,6 +214,7 @@
 	function open() {
 		if (phase !== 'ready' || !canOpen) return;
 		if (free) return tear();
+		if (useGift) return gift();
 		if (warnEnabled()) {
 			noWarn = false;
 			confirmPaid = { n: amount };
@@ -233,7 +248,14 @@
 	function tear() {
 		const id = selected?.id;
 		if (locked || !id) return;
-		run(() => openBooster(id), 1, false);
+		run(() => openBooster(id), 1, 'free');
+	}
+
+	/** Booster offert : ni délai ni Hippo Coins. */
+	function gift() {
+		const id = selected?.id;
+		if (!id) return;
+		run(() => openGiftBooster(id), 1, 'gift');
 	}
 
 	/**
@@ -243,12 +265,20 @@
 	function buy(count) {
 		const id = selected?.id;
 		if (!id) return;
-		run(() => buyBoosters(id, count), count, true);
+		run(() => buyBoosters(id, count), count, 'paid');
 	}
 
 	/** La page a été quittée : les attentes en cours ne jouent plus ni son ni effet. */
 	let alive = true;
-	onDestroy(() => (alive = false));
+	onDestroy(() => {
+		alive = false;
+		game.opening = false;
+	});
+
+	// Pendant l'ouverture et la révélation, les annonces attendent pour ne pas couper l'effet.
+	$effect(() => {
+		game.opening = phase === 'charging' || phase === 'torn' || phase === 'reveal';
+	});
 
 	// Pendant la montée et la déchirure, le tirage est déjà fait : on ne quitte pas la page.
 	beforeNavigate(({ cancel }) => {
@@ -273,14 +303,15 @@
 	 * Ouverture commune : tirage côté serveur, puis déchirure et révélation de toutes les cartes.
 	 * @param {() => Promise<any[]>} draw
 	 * @param {number} count nombre de boosters ouverts
-	 * @param {boolean} paid boosters achetés en Hippo Coins
+	 * @param {'free' | 'gift' | 'paid'} mode booster gratuit, offert ou acheté en Hippo Coins
 	 */
-	async function run(draw, count, paid) {
+	async function run(draw, count, mode) {
 		if (phase !== 'ready' || !selected?.available) return;
 		error = '';
 		phase = 'charging';
 		sfx.charge();
 		const coinsBefore = coins;
+		const giftsBefore = gifts;
 		const freeBefore = game.nextBoosterAt <= serverNow();
 		try {
 			// La montée en tension dure au moins 1,1 s, même si le serveur répond plus vite.
@@ -297,9 +328,11 @@
 			await Promise.all([refreshProfile(), refreshBoosterStatus()]);
 			const consumed =
 				!hint &&
-				(paid
+				(mode === 'paid'
 					? (game.profile?.hippo_coins ?? coinsBefore) < coinsBefore
-					: freeBefore && game.nextBoosterAt > serverNow());
+					: mode === 'gift'
+						? (game.profile?.gift_boosters ?? giftsBefore) < giftsBefore
+						: freeBefore && game.nextBoosterAt > serverNow());
 			// Le paquet à moitié déchiré revient à son état initial.
 			packKey += 1;
 			error = consumed
@@ -652,11 +685,13 @@
 									? 'Ce booster arrive bientôt : ses cartes ne sont pas encore en jeu'
 									: free
 										? 'Glisse le doigt le long du haut pour déchirer'
-										: canOpen
-											? locked
-												? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
-												: `Ces ${amount} boosters se paient en Hippo Coins : ton booster gratuit reste à ouvrir à part avec ×1`
-											: `Prochain gratuit dans ${formatCountdown(remaining)}`}
+										: useGift
+											? 'Booster offert : il ne touche pas à ton délai'
+											: canOpen
+												? locked
+													? `Prochain gratuit dans ${formatCountdown(remaining)} : celui-ci se paie en Hippo Coins`
+													: `Ces ${amount} boosters se paient en Hippo Coins : ton booster gratuit reste à ouvrir à part avec ×1`
+												: `Prochain gratuit dans ${formatCountdown(remaining)}`}
 					</p>
 					{#if selected?.available && amounts.length > 1}
 						<div class="qty" role="group" aria-label="Nombre de boosters à ouvrir">
@@ -669,7 +704,13 @@
 							{/each}
 						</div>
 					{/if}
-					<button class="open-btn" class:paid={!free} disabled={!canOpen} onclick={open}>
+					<button
+						class="open-btn"
+						class:paid={!free && !useGift}
+						class:gift={useGift}
+						disabled={!canOpen}
+						onclick={open}
+					>
 						<span class="open-main">{amount > 1 ? `Ouvrir ×${amount}` : 'Ouvrir'}</span>
 						<span class="open-side mono">
 							{closedAll
@@ -678,12 +719,14 @@
 									? 'bientôt'
 									: free
 										? `Gratuit · ${game.boosterSize} cartes`
-										: coins >= cost
-											? formatCoins(cost)
-											: `dans ${formatCountdown(remaining)}`}
+										: useGift
+											? `Offert · ${gifts} restant${gifts > 1 ? 's' : ''}`
+											: coins >= cost
+												? formatCoins(cost)
+												: `dans ${formatCountdown(remaining)}`}
 						</span>
 					</button>
-					{#if selected?.available && !free && coins < cost}
+					{#if selected?.available && !free && !useGift && coins < cost}
 						<p class="odds mono">
 							Il te faut {formatCoins(cost)} pour en ouvrir un maintenant, tu as {formatCoins(
 								coins
@@ -694,9 +737,16 @@
 					{#if selected?.is_secret}
 						<p class="odds mono">Contenu secret : ses cartes se découvrent en l'ouvrant</p>
 					{:else if odds.length}
+						{#each liveEvents as e (e.id)}
+							<p class="event mono">
+								{e.name} : {rarityOf(e.rarity_id)?.name ?? ''} ×{Number(e.multiplier)}
+							</p>
+						{/each}
 						<ul class="odds-list mono" aria-label="Chance par carte">
 							{#each odds as o (o.id)}
-								<li style:--rc={o.color}><i></i>{o.name} <b>{o.pct} %</b></li>
+								<li style:--rc={o.color} class:boosted={o.boosted}>
+									<i></i>{o.name} <b>{o.pct} %</b>
+								</li>
 							{/each}
 						</ul>
 					{/if}
@@ -1457,6 +1507,29 @@
 		box-shadow:
 			inset 0 1px 0 rgb(255 255 255 / 45%),
 			0 10px 30px rgb(245 197 24 / 30%);
+	}
+	.open-btn.gift:not(:disabled) {
+		background: linear-gradient(180deg, #7ee0a4, #2fb36b 60%);
+		color: #06210f;
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 45%),
+			0 10px 30px rgb(47 179 107 / 35%);
+	}
+	.open-btn.gift .open-side {
+		border-left-color: rgb(6 33 15 / 30%);
+	}
+	.event {
+		margin: 0;
+		padding: 4px 12px;
+		border-radius: var(--r-pill);
+		background: rgb(255 61 106 / 14%);
+		border: 1px solid rgb(255 61 106 / 45%);
+		color: #ffb3c2;
+		font-size: 0.72rem;
+		font-weight: 700;
+	}
+	.odds-list li.boosted b {
+		color: var(--rc);
 	}
 	.open-btn.paid .open-side {
 		border-left-color: rgb(27 20 0 / 30%);

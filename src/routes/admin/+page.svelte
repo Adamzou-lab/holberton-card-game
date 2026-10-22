@@ -4,19 +4,25 @@
 	import PhotoCropper from '#lib/components/PhotoCropper.svelte';
 	import {
 		activateCards,
+		deleteAnnouncement,
 		deleteCard,
 		deleteBooster,
 		deleteCharacter,
 		deleteRarity,
+		deleteRateEvent,
 		loadAdminData,
+		loadEvents,
+		saveAnnouncement,
 		saveBoosters,
 		saveCard,
 		saveCategories,
 		saveCharacter,
 		saveRarities,
+		saveRateEvent,
 		saveSettings
 	} from '#lib/admin-api.js';
 	import { intervalToHours, isGenericPhotoName, nameFromFilename, slugify } from '#lib/admin.js';
+	import { useServerClock } from '#lib/clock.svelte.js';
 	import { findCharacterByName, firstFreeRarity, groupByCharacter } from '#lib/characters.js';
 	import { game, refreshBoosterStatus, withImageUrls } from '#lib/game.svelte.js';
 	import { deName } from '#lib/format.js';
@@ -26,6 +32,17 @@
 	/** @typedef {import('#lib/admin-api.js').CharacterRow & { id: string }} Character */
 	/** @typedef {import('#lib/admin-api.js').CategoryRow} CategoryRow */
 	/** @typedef {import('#lib/admin-api.js').BoosterRow} BoosterRow */
+	/** @typedef {import('#lib/admin-api.js').AnnouncementRow} AnnouncementRow */
+	/** @typedef {import('#lib/admin-api.js').RateEventRow} RateEventRow */
+	/**
+	 * @typedef {{
+	 *   id?: string, title: string, body: string, gift: number | null, start: string, end: string
+	 * }} AnnouncementForm
+	 * @typedef {{
+	 *   id?: string, name: string, rarity_id: string, multiplier: number | null, start: string,
+	 *   end: string
+	 * }} RateForm
+	 */
 	/**
 	 * @typedef {{
 	 *   id: string, name: string, color: string, drop_weight: number, recycle_value: number,
@@ -34,7 +51,7 @@
 	 */
 
 	let tab = $state(
-		/** @type {'characters' | 'boosters' | 'rarities' | 'settings'} */ ('characters')
+		/** @type {'characters' | 'boosters' | 'events' | 'rarities' | 'settings'} */ ('characters')
 	);
 	let loading = $state(true);
 	let error = $state('');
@@ -80,6 +97,16 @@
 	let newRarity = $state({ name: '', color: '#4d9bff', drop_weight: 10, recycle_value: 10 });
 	let newCategory = $state('');
 	let newBooster = $state({ name: '', color: '#1e9e57' });
+
+	let announcements = $state(/** @type {AnnouncementRow[]} */ ([]));
+	let rateEvents = $state(/** @type {RateEventRow[]} */ ([]));
+	/** Joueurs ayant récupéré le cadeau, par annonce. */
+	let claims = $state(/** @type {Map<string, number>} */ (new Map()));
+	let annForm = $state(/** @type {AnnouncementForm} */ (blankAnnouncement()));
+	let annError = $state('');
+	let rateForm = $state(/** @type {RateForm} */ (blankRate()));
+	let rateError = $state('');
+	const clock = useServerClock();
 
 	const isAdmin = $derived(game.profile?.is_admin === true);
 
@@ -640,6 +667,221 @@
 		}
 	}
 
+	// ---------- Événements ----------
+	const STATUS_LABEL = { soon: 'à venir', live: 'en cours', done: 'terminée' };
+
+	function resetAnnouncement() {
+		annError = '';
+		annForm = blankAnnouncement();
+	}
+
+	function resetRate() {
+		rateError = '';
+		rateForm = blankRate();
+	}
+
+	/**
+	 * Valeur d'un champ datetime-local (AAAA-MM-JJTHH:MM, heure locale).
+	 * @param {string} iso
+	 */
+	function toLocalInput(iso) {
+		const d = new Date(iso);
+		const p = (/** @type {number} */ n) => String(n).padStart(2, '0');
+		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+	}
+
+	/** Annonce vide : elle commence maintenant, sans cadeau ni fin. */
+	function blankAnnouncement() {
+		return { title: '', body: '', gift: 0, start: toLocalInput(new Date().toISOString()), end: '' };
+	}
+
+	/** Événement de taux vide : la rareté reste à choisir. */
+	function blankRate() {
+		return {
+			name: '',
+			rarity_id: '',
+			multiplier: 2,
+			start: toLocalInput(new Date().toISOString()),
+			end: ''
+		};
+	}
+
+	/**
+	 * @param {string} start
+	 * @param {string | null} end
+	 * @param {number} now
+	 * @returns {'soon' | 'live' | 'done'}
+	 */
+	function statusOf(start, end, now) {
+		if (new Date(start).getTime() > now) return 'soon';
+		if (end && new Date(end).getTime() <= now) return 'done';
+		return 'live';
+	}
+
+	/** @param {string} iso */
+	function shortDate(iso) {
+		return new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+	}
+
+	/** @param {string} start @param {string | null} end */
+	function periodOf(start, end) {
+		return end ? `du ${shortDate(start)} au ${shortDate(end)}` : `à partir du ${shortDate(start)}`;
+	}
+
+	/** @param {number} n */
+	function giftOf(n) {
+		return `${n} booster${n > 1 ? 's' : ''} offert${n > 1 ? 's' : ''}`;
+	}
+
+	/** @param {number} m */
+	function multiplierOf(m) {
+		return `×${Number(m).toLocaleString('fr-FR', { maximumFractionDigits: 2 })}`;
+	}
+
+	/** @param {string} text */
+	function excerpt(text) {
+		return text.length > 140 ? `${text.slice(0, 140).trimEnd()}...` : text;
+	}
+
+	async function refreshEvents() {
+		try {
+			const data = await loadEvents();
+			announcements = data.announcements;
+			rateEvents = data.rateEvents;
+			claims = data.claims;
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
+	// Annonces et événements de taux : rechargés à chaque ouverture de l'onglet.
+	$effect(() => {
+		if (isAdmin && tab === 'events') refreshEvents();
+	});
+
+	/** @param {AnnouncementRow} a */
+	function editAnnouncement(a) {
+		annError = '';
+		annForm = {
+			id: a.id,
+			title: a.title,
+			body: a.body,
+			gift: a.gift_boosters,
+			start: toLocalInput(a.starts_at),
+			end: a.ends_at ? toLocalInput(a.ends_at) : ''
+		};
+		document.getElementById('annonce-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
+
+	async function persistAnnouncement() {
+		annError = '';
+		const title = annForm.title.trim();
+		const gift = Number(annForm.gift ?? NaN);
+		if (!title) return (annError = 'Le titre est obligatoire.');
+		if (!Number.isInteger(gift) || gift < 0 || gift > 10) {
+			return (annError = 'Les boosters offerts vont de 0 à 10.');
+		}
+		if (!annForm.start) return (annError = "Indique le début de l'annonce.");
+		if (annForm.end && new Date(annForm.end).getTime() <= new Date(annForm.start).getTime()) {
+			return (annError = 'La fin doit être après le début.');
+		}
+		saving = true;
+		try {
+			await saveAnnouncement({
+				id: annForm.id,
+				title,
+				body: annForm.body,
+				gift_boosters: gift,
+				starts_at: new Date(annForm.start).toISOString(),
+				ends_at: annForm.end ? new Date(annForm.end).toISOString() : null
+			});
+			notice = annForm.id ? 'Annonce modifiée.' : 'Annonce publiée.';
+			annForm = blankAnnouncement();
+			await refreshEvents();
+		} catch (e) {
+			annError = /** @type {Error} */ (e).message;
+		} finally {
+			saving = false;
+		}
+	}
+
+	/** @param {AnnouncementRow} a */
+	async function removeAnnouncement(a) {
+		if (
+			!confirm(`Supprimer l'annonce « ${a.title} » ? Les cadeaux déjà récupérés restent acquis.`)
+		) {
+			return;
+		}
+		try {
+			await deleteAnnouncement(a.id);
+			if (annForm.id === a.id) resetAnnouncement();
+			notice = 'Annonce supprimée.';
+			await refreshEvents();
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
+	/** @param {RateEventRow} ev */
+	function editRateEvent(ev) {
+		rateError = '';
+		rateForm = {
+			id: ev.id,
+			name: ev.name,
+			rarity_id: ev.rarity_id,
+			multiplier: Number(ev.multiplier),
+			start: toLocalInput(ev.starts_at),
+			end: toLocalInput(ev.ends_at)
+		};
+		document.getElementById('taux-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
+
+	async function persistRateEvent() {
+		rateError = '';
+		const name = rateForm.name.trim();
+		const multiplier = Number(rateForm.multiplier ?? NaN);
+		if (!name) return (rateError = 'Le nom est obligatoire.');
+		if (!rateForm.rarity_id) return (rateError = 'Choisis une rareté.');
+		if (!(multiplier > 0 && multiplier <= 100)) {
+			return (rateError = 'Le multiplicateur doit être supérieur à 0 et au plus 100.');
+		}
+		if (!rateForm.start || !rateForm.end) return (rateError = 'Indique le début et la fin.');
+		if (new Date(rateForm.end).getTime() <= new Date(rateForm.start).getTime()) {
+			return (rateError = 'La fin doit être après le début.');
+		}
+		saving = true;
+		try {
+			await saveRateEvent({
+				id: rateForm.id,
+				name,
+				rarity_id: rateForm.rarity_id,
+				multiplier,
+				starts_at: new Date(rateForm.start).toISOString(),
+				ends_at: new Date(rateForm.end).toISOString()
+			});
+			notice = rateForm.id ? 'Événement de taux modifié.' : 'Événement de taux créé.';
+			rateForm = blankRate();
+			await refreshEvents();
+		} catch (e) {
+			rateError = /** @type {Error} */ (e).message;
+		} finally {
+			saving = false;
+		}
+	}
+
+	/** @param {RateEventRow} ev */
+	async function removeRateEvent(ev) {
+		if (!confirm(`Supprimer l'événement de taux « ${ev.name} » ?`)) return;
+		try {
+			await deleteRateEvent(ev.id);
+			if (rateForm.id === ev.id) resetRate();
+			notice = 'Événement de taux supprimé.';
+			await refreshEvents();
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
 	// ---------- Réglages ----------
 	async function persistSettings() {
 		error = '';
@@ -751,6 +993,14 @@
 					onclick={() => (tab = 'boosters')}
 				>
 					Boosters <span class="mono">{boosterRows.length}</span>
+				</button>
+				<button
+					role="tab"
+					aria-selected={tab === 'events'}
+					class:on={tab === 'events'}
+					onclick={() => (tab = 'events')}
+				>
+					Événements
 				</button>
 				<button
 					role="tab"
@@ -972,6 +1222,187 @@
 					<input class="color" type="color" bind:value={newBooster.color} aria-label="Couleur" />
 					<button class="btn ghost" onclick={addBooster}>Ajouter</button>
 				</div>
+			</div>
+		{:else if tab === 'events'}
+			<p class="muted">
+				Une annonce s'affiche aux joueurs pendant sa période, avec un cadeau de boosters éventuel
+				qu'ils récupèrent une seule fois. Un événement de taux multiplie la chance d'une rareté
+				pendant sa période.
+			</p>
+			<div class="events">
+				<section class="ev-col">
+					<h2>Annonces</h2>
+					{#if !announcements.length}
+						<p class="muted small-text">Aucune annonce pour l'instant.</p>
+					{:else}
+						<div class="ev-list">
+							{#each announcements as a (a.id)}
+								{@const st = statusOf(a.starts_at, a.ends_at, clock.now)}
+								<article class="ev-item">
+									<header class="ev-head">
+										<h3>{a.title}</h3>
+										<span
+											class="pill mono"
+											class:pill-soon={st === 'soon'}
+											class:pill-done={st === 'done'}>{STATUS_LABEL[st]}</span
+										>
+									</header>
+									{#if a.body}<p class="ev-body">{excerpt(a.body)}</p>{/if}
+									<p class="ev-meta mono">
+										{#if a.gift_boosters > 0}
+											<span>{giftOf(a.gift_boosters)}</span>
+											<span>récupéré par {claims.get(a.id) ?? 0} joueur(s)</span>
+										{/if}
+										<span>{periodOf(a.starts_at, a.ends_at)}</span>
+									</p>
+									<div class="ev-actions">
+										<button
+											class="link"
+											onclick={() => editAnnouncement(a)}
+											aria-label="Modifier l'annonce {a.title}">modifier</button
+										>
+										<button
+											class="link danger"
+											onclick={() => removeAnnouncement(a)}
+											aria-label="Supprimer l'annonce {a.title}">supprimer</button
+										>
+									</div>
+								</article>
+							{/each}
+						</div>
+					{/if}
+
+					<div class="settings ev-form" id="annonce-form">
+						<h3>{annForm.id ? "Modifier l'annonce" : 'Nouvelle annonce'}</h3>
+						<label>
+							<span>Titre</span>
+							<input class="field" maxlength="80" bind:value={annForm.title} />
+						</label>
+						<label>
+							<span>Message (facultatif)</span>
+							<textarea class="field" rows="3" maxlength="600" bind:value={annForm.body}></textarea>
+						</label>
+						<label>
+							<span>Boosters offerts (0 à 10)</span>
+							<input
+								class="field num"
+								type="number"
+								min="0"
+								max="10"
+								step="1"
+								bind:value={annForm.gift}
+							/>
+						</label>
+						<label>
+							<span>Début</span>
+							<input class="field" type="datetime-local" bind:value={annForm.start} />
+						</label>
+						<label>
+							<span>Fin (facultative, vide = sans fin)</span>
+							<input class="field" type="datetime-local" bind:value={annForm.end} />
+						</label>
+						{#if annError}<p class="msg error" role="alert">{annError}</p>{/if}
+						<div class="inline">
+							<button class="btn" onclick={persistAnnouncement} disabled={saving}>
+								Enregistrer
+							</button>
+							{#if annForm.id}
+								<button class="btn ghost" onclick={resetAnnouncement}> Annuler </button>
+							{/if}
+						</div>
+					</div>
+				</section>
+
+				<section class="ev-col">
+					<h2>Événements de taux</h2>
+					<p class="muted small-text">Plusieurs événements sur une même rareté se cumulent.</p>
+					{#if !rateEvents.length}
+						<p class="muted small-text">Aucun événement de taux pour l'instant.</p>
+					{:else}
+						<div class="ev-list">
+							{#each rateEvents as ev (ev.id)}
+								{@const st = statusOf(ev.starts_at, ev.ends_at, clock.now)}
+								{@const rarity = rarityRows.find((r) => r.id === ev.rarity_id)}
+								<article class="ev-item">
+									<header class="ev-head">
+										<h3>{ev.name}</h3>
+										<span
+											class="pill mono"
+											class:pill-soon={st === 'soon'}
+											class:pill-done={st === 'done'}>{STATUS_LABEL[st]}</span
+										>
+									</header>
+									<p class="ev-meta mono">
+										<span class="rare">
+											<i style:--rc={rarity?.color ?? 'var(--mut)'}></i>
+											{rarity?.name ?? ev.rarity_id}
+										</span>
+										<span class="mult">{multiplierOf(ev.multiplier)}</span>
+										<span>{periodOf(ev.starts_at, ev.ends_at)}</span>
+									</p>
+									<div class="ev-actions">
+										<button
+											class="link"
+											onclick={() => editRateEvent(ev)}
+											aria-label="Modifier l'événement {ev.name}">modifier</button
+										>
+										<button
+											class="link danger"
+											onclick={() => removeRateEvent(ev)}
+											aria-label="Supprimer l'événement {ev.name}">supprimer</button
+										>
+									</div>
+								</article>
+							{/each}
+						</div>
+					{/if}
+
+					<div class="settings ev-form" id="taux-form">
+						<h3>{rateForm.id ? "Modifier l'événement" : 'Nouvel événement de taux'}</h3>
+						<label>
+							<span>Nom</span>
+							<input
+								class="field"
+								maxlength="80"
+								bind:value={rateForm.name}
+								placeholder="Mythiques du samedi"
+							/>
+						</label>
+						<label>
+							<span>Rareté</span>
+							<select class="field" bind:value={rateForm.rarity_id}>
+								<option value="">Choisir une rareté</option>
+								{#each rarityRows as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
+							</select>
+						</label>
+						<label>
+							<span>Multiplicateur (max 100)</span>
+							<input
+								class="field num"
+								type="number"
+								min="0.5"
+								max="100"
+								step="0.5"
+								bind:value={rateForm.multiplier}
+							/>
+						</label>
+						<label>
+							<span>Début</span>
+							<input class="field" type="datetime-local" bind:value={rateForm.start} />
+						</label>
+						<label>
+							<span>Fin</span>
+							<input class="field" type="datetime-local" bind:value={rateForm.end} />
+						</label>
+						{#if rateError}<p class="msg error" role="alert">{rateError}</p>{/if}
+						<div class="inline">
+							<button class="btn" onclick={persistRateEvent} disabled={saving}>Enregistrer</button>
+							{#if rateForm.id}
+								<button class="btn ghost" onclick={resetRate}>Annuler</button>
+							{/if}
+						</div>
+					</div>
+				</section>
 			</div>
 		{:else if tab === 'rarities'}
 			<p class="muted">
@@ -1429,6 +1860,7 @@
 	}
 	.tabs {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 4px;
 		padding: 4px;
 		border-radius: var(--r-pill);
@@ -1939,6 +2371,101 @@
 		width: 18px;
 		height: 18px;
 		accent-color: var(--acc);
+	}
+
+	.events {
+		display: grid;
+		gap: 32px;
+	}
+	.ev-col {
+		display: grid;
+		gap: 14px;
+		align-content: start;
+	}
+	.ev-col > h2 {
+		margin: 0;
+		font-size: 1.1rem;
+	}
+	.ev-list {
+		display: grid;
+		gap: 10px;
+	}
+	.ev-item {
+		display: grid;
+		gap: 8px;
+		padding: 12px 14px;
+		border-radius: var(--r-lg);
+		background: var(--panel);
+		border: 1px solid var(--line2);
+	}
+	.ev-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+	.ev-head h3,
+	.ev-form h3 {
+		margin: 0;
+		font-size: 1rem;
+		overflow-wrap: anywhere;
+	}
+	.ev-body {
+		margin: 0;
+		font-size: 0.88rem;
+		line-height: 1.5;
+		color: var(--fg2);
+		overflow-wrap: anywhere;
+	}
+	.ev-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 14px;
+		margin: 0;
+		font-size: 0.72rem;
+		color: var(--mut);
+	}
+	.ev-actions {
+		display: flex;
+		gap: 16px;
+	}
+	.ev-form {
+		padding-top: 16px;
+		border-top: 1px solid var(--line2);
+	}
+	.pill.pill-soon {
+		background: rgb(120 205 210 / 15%);
+		color: var(--teal);
+	}
+	.pill.pill-done {
+		background: rgb(138 133 144 / 15%);
+		color: var(--mut);
+	}
+	.rare {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--fg2);
+	}
+	.rare i {
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--rc);
+		box-shadow: 0 0 8px var(--rc);
+	}
+	.mult {
+		font-size: 0.9rem;
+		font-weight: 800;
+		color: var(--gold);
+	}
+	@media (min-width: 900px) {
+		.events {
+			grid-template-columns: 1fr 1fr;
+			align-items: start;
+		}
 	}
 
 	@media (max-width: 900px) {

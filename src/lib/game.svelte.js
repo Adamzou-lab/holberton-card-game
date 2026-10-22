@@ -5,8 +5,13 @@ import { supabase } from './supabase.js';
 /**
  * @typedef {{
  *   id: string, username: string, nickname: string, avatar_url: string | null, is_admin: boolean,
- *   hippo_coins: number
+ *   hippo_coins: number, gift_boosters: number
  * }} Profile
+ * @typedef {{
+ *   id: string, title: string, body: string, gift_boosters: number, starts_at: string,
+ *   ends_at: string | null, claimed: boolean
+ * }} Announcement
+ * @typedef {{ id: string, name: string, rarity_id: string, multiplier: number, starts_at: string, ends_at: string }} RateEvent
  * @typedef {{
  *   id: string, name: string, color: string, drop_weight: number, sort_order: number,
  *   recycle_value?: number
@@ -35,7 +40,11 @@ import { supabase } from './supabase.js';
  *   pityLeft: number | null,
  *   clockOffset: number,
  *   loadError: string,
- *   catalogLoaded: boolean
+ *   catalogLoaded: boolean,
+ *   announcements: Announcement[],
+ *   showAnnouncements: boolean,
+ *   opening: boolean,
+ *   rateEvents: RateEvent[]
  * }} GameState
  */
 
@@ -69,7 +78,15 @@ export const game = $state({
 	/** Message à afficher si le jeu n'a pas pu se charger (réseau, serveur). */
 	loadError: '',
 	/** Vrai dès que la liste des boosters a été chargée : avant, on ne sait pas s'ils sont fermés. */
-	catalogLoaded: false
+	catalogLoaded: false,
+	/** Annonces en cours (avec leur cadeau éventuel, déjà récupéré ou non). */
+	announcements: [],
+	/** Ouvre la fenêtre des annonces à la demande (pastille « cadeau à récupérer »). */
+	showAnnouncements: false,
+	/** Vrai pendant l'ouverture d'un booster : les annonces attendent la fin de la révélation. */
+	opening: false,
+	/** Événements de taux en cours ou à venir (Mythiques ×5 le week-end par exemple). */
+	rateEvents: []
 });
 
 let started = false;
@@ -92,7 +109,15 @@ export function startGame() {
 		refreshBoosterStatus();
 		refreshProfile();
 		refreshPendingTrades();
+		refreshAnnouncements();
 	});
+	// Une annonce publiée arrive tout de suite chez les joueurs qui ont le site ouvert.
+	supabase
+		.channel('annonces')
+		.on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, () => {
+			if (game.session) refreshAnnouncements();
+		})
+		.subscribe();
 }
 
 async function refresh() {
@@ -108,7 +133,8 @@ async function refresh() {
 			supabase.from('profiles').select('*').eq('id', uid).single(),
 			refreshCatalog(),
 			refreshBoosterStatus(),
-			refreshPendingTrades()
+			refreshPendingTrades(),
+			refreshAnnouncements()
 		]);
 		if (profile.error || !profile.data) throw new Error('profil');
 		game.profile = profile.data;
@@ -125,15 +151,20 @@ async function refresh() {
  * @returns {Promise<boolean>} faux si une partie n'a pas pu être chargée
  */
 export async function refreshCatalog() {
-	const [rarities, categories, boosters, settings] = await Promise.all([
+	const [rarities, categories, boosters, settings, rateEvents] = await Promise.all([
 		supabase.from('rarities').select('*').order('sort_order'),
 		supabase.from('character_categories').select('*').order('sort_order'),
 		supabase.rpc('booster_list'),
 		supabase
 			.from('game_settings')
 			.select('stat_labels, max_trade_items, booster_cooldown, booster_price')
-			.single()
+			.single(),
+		supabase
+			.from('rate_events')
+			.select('id, name, rarity_id, multiplier, starts_at, ends_at')
+			.gt('ends_at', new Date().toISOString())
 	]);
+	if (!rateEvents.error) game.rateEvents = rateEvents.data ?? [];
 	// En cas d'erreur, on garde le catalogue déjà chargé plutôt que de l'effacer.
 	const ok = !rarities.error && !categories.error && !boosters.error && !settings.error;
 	if (!ok) game.loadError = 'Le jeu ne répond pas pour le moment.';
@@ -150,6 +181,50 @@ export async function refreshCatalog() {
 		game.boosterCooldownMs = intervalToHours(settings.data.booster_cooldown) * 3600 * 1000;
 	}
 	return ok;
+}
+
+/** Annonces en cours et cadeaux déjà récupérés par le joueur. */
+export async function refreshAnnouncements() {
+	if (!game.session) return;
+	const [list, claims] = await Promise.all([
+		supabase
+			.from('announcements')
+			.select('id, title, body, gift_boosters, starts_at, ends_at')
+			.order('starts_at', { ascending: false }),
+		supabase
+			.from('announcement_claims')
+			.select('announcement_id')
+			.eq('user_id', game.session.user.id)
+	]);
+	if (list.error || claims.error) return;
+	const claimed = new Set((claims.data ?? []).map((c) => c.announcement_id));
+	game.announcements = (list.data ?? []).map((a) => ({ ...a, claimed: claimed.has(a.id) }));
+}
+
+/**
+ * Récupère le cadeau d'une annonce : il s'ajoute aux boosters offerts du joueur.
+ * @param {string} id
+ */
+export async function claimAnnouncement(id) {
+	const { error } = await supabase.rpc('claim_announcement', { p_id: id });
+	await Promise.all([refreshProfile(), refreshAnnouncements()]);
+	if (error) throw new Error(error.message);
+}
+
+/**
+ * Multiplicateur de taux en cours pour une rareté (1 hors événement).
+ * @param {string} rarityId
+ * @param {number} [now]
+ */
+export function rateMultiplier(rarityId, now = serverNow()) {
+	return game.rateEvents
+		.filter(
+			(e) =>
+				e.rarity_id === rarityId &&
+				parseDate(e.starts_at).getTime() <= now &&
+				parseDate(e.ends_at).getTime() > now
+		)
+		.reduce((m, e) => m * Number(e.multiplier), 1);
 }
 
 export async function refreshPendingTrades() {
@@ -236,6 +311,18 @@ export function signOut() {
 export async function openBooster(boosterId) {
 	const { data, error } = await supabase.rpc('open_booster', { p_booster: boosterId });
 	await refreshBoosterStatus();
+	if (error) throw error;
+	return data;
+}
+
+/**
+ * Ouvre un booster offert (cadeau d'une annonce) : sans délai et sans Hippo Coins.
+ * @param {string} boosterId
+ * @returns {Promise<DrawnCard[]>}
+ */
+export async function openGiftBooster(boosterId) {
+	const { data, error } = await supabase.rpc('open_gift_booster', { p_booster: boosterId });
+	await Promise.all([refreshProfile(), refreshBoosterStatus()]);
 	if (error) throw error;
 	return data;
 }

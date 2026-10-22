@@ -29,4 +29,14 @@ describe('boosterOdds', () => {
 	it('ne dit rien d’un booster secret', () => {
 		expect(boosterOdds(rarities, null)).toEqual([]);
 	});
+
+	it('applique un événement de taux en cours', () => {
+		const odds = boosterOdds(rarities, ['commune', 'rare', 'mythique'], (id) =>
+			id === 'mythique' ? 5 : 1
+		);
+		const mythique = odds.find((o) => o.id === 'mythique');
+		expect(mythique?.pct).toBe('36');
+		expect(mythique?.boosted).toBe(true);
+		expect(odds.find((o) => o.id === 'rare')?.boosted).toBe(false);
+	});
 });
