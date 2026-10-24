@@ -11,7 +11,9 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			// Application monopage : 200.html sert toutes les routes non pré-rendues.
-			adapter: adapter({ fallback: '200.html' })
+			adapter: adapter({ fallback: '200.html' }),
+			// Nouvelle version en ligne repérée en 2 minutes au plus (et à chaque retour sur l'onglet).
+			version: { pollInterval: 120_000 }
 		})
 	],
 	test: {

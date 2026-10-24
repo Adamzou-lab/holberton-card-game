@@ -44,6 +44,7 @@ import { supabase } from './supabase.js';
  *   announcements: Announcement[],
  *   showAnnouncements: boolean,
  *   opening: boolean,
+ *   keepPage: boolean,
  *   rateEvents: RateEvent[]
  * }} GameState
  */
@@ -85,6 +86,8 @@ export const game = $state({
 	showAnnouncements: false,
 	/** Vrai pendant l'ouverture d'un booster : les annonces attendent la fin de la révélation. */
 	opening: false,
+	/** Vrai tant que la page ne doit pas être rechargée (ouverture ou résumé d'un tirage). */
+	keepPage: false,
 	/** Événements de taux en cours ou à venir (Mythiques ×5 le week-end par exemple). */
 	rateEvents: []
 });
@@ -118,6 +121,23 @@ export function startGame() {
 			if (game.session) refreshAnnouncements();
 		})
 		.subscribe();
+	// Réglages, raretés, boosters et taux modifiés par l'admin : le catalogue suit sans rechargement.
+	// Une sauvegarde de l'admin touche souvent plusieurs lignes : un seul rechargement pour le lot.
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let pending;
+	const catalogChanged = () => {
+		clearTimeout(pending);
+		pending = setTimeout(() => {
+			if (!game.session) return;
+			refreshCatalog();
+			refreshBoosterStatus();
+		}, 1500);
+	};
+	const catalog = supabase.channel('catalogue');
+	for (const table of ['game_settings', 'rarities', 'boosters', 'rate_events']) {
+		catalog.on('postgres_changes', { event: '*', schema: 'public', table }, catalogChanged);
+	}
+	catalog.subscribe();
 }
 
 async function refresh() {

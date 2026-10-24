@@ -1,7 +1,7 @@
 <script>
 	import { formatCoins } from '#lib/coins.js';
-	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { page, updated } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import Announcements from '#lib/components/Announcements.svelte';
 	import {
@@ -18,6 +18,21 @@
 
 	startGame();
 
+	// Nouvelle version du site en ligne : la page se recharge d'elle-même dès que c'est sans risque.
+	// Jamais pendant un tirage, une fenêtre ouverte (offre en cours, annonces) ou sur l'admin : là,
+	// on réessaie chaque minute, et au plus tard au prochain changement de page.
+	function reloadIfIdle() {
+		if (!updated.current || game.keepPage) return;
+		if (page.url.pathname.startsWith('/admin')) return;
+		if (document.querySelector('[aria-modal="true"]')) return;
+		location.reload();
+	}
+	$effect(reloadIfIdle);
+	beforeNavigate(({ willUnload, to }) => {
+		// Pendant un tirage, la page Booster bloque elle-même la navigation : on la laisse faire.
+		if (updated.current && !game.opening && !willUnload && to?.url) location.href = to.url.href;
+	});
+
 	// Pastille des offres reçues : à chaque changement de page et toutes les minutes.
 	// Le son a pu être coupé sur la page Booster : on relit le réglage en changeant de page.
 	$effect(() => {
@@ -31,6 +46,7 @@
 		const timer = setInterval(() => {
 			refreshPendingTrades();
 			refreshAnnouncements();
+			reloadIfIdle();
 		}, 60_000);
 		return () => clearInterval(timer);
 	});

@@ -273,11 +273,14 @@
 	onDestroy(() => {
 		alive = false;
 		game.opening = false;
+		game.keepPage = false;
 	});
 
 	// Pendant l'ouverture et la révélation, les annonces attendent pour ne pas couper l'effet.
 	$effect(() => {
 		game.opening = phase === 'charging' || phase === 'torn' || phase === 'reveal';
+		// Le résumé du tirage reste affiché : une nouvelle version du site attend qu'on le quitte.
+		game.keepPage = game.opening || phase === 'summary';
 	});
 
 	// Pendant la montée et la déchirure, le tirage est déjà fait : on ne quitte pas la page.
