@@ -22,6 +22,11 @@ import { refreshCatalog } from './game.svelte.js';
  *   id: string, name: string, rarity_id: string, multiplier: number, starts_at: string,
  *   ends_at: string, created_at: string
  * }} RateEventRow
+ * @typedef {{
+ *   id: string, user_id: string, title: string, body: string, created_at: string,
+ *   read_at: string | null
+ * }} NotificationRow
+ * @typedef {{ id: string, username: string }} PlayerRow
  */
 
 const BUCKET = 'card-images';
@@ -250,18 +255,22 @@ export async function saveSettings(s) {
 }
 
 /**
- * Annonces, événements de taux, et nombre de joueurs ayant récupéré le cadeau de chaque annonce.
+ * Annonces, événements de taux, nombre de joueurs ayant récupéré le cadeau de chaque annonce,
+ * dernières notifications privées envoyées, et joueurs à qui en envoyer.
  * @returns {Promise<{
- *   announcements: AnnouncementRow[], rateEvents: RateEventRow[], claims: Map<string, number>
+ *   announcements: AnnouncementRow[], rateEvents: RateEventRow[], claims: Map<string, number>,
+ *   notifications: NotificationRow[], players: PlayerRow[]
  * }>}
  */
 export async function loadEvents() {
-	const [announcements, rateEvents, claimed] = await Promise.all([
+	const [announcements, rateEvents, claimed, notifications, players] = await Promise.all([
 		supabase.from('announcements').select('*').order('starts_at', { ascending: false }),
 		supabase.from('rate_events').select('*').order('starts_at', { ascending: false }),
-		supabase.from('announcement_claims').select('announcement_id')
+		supabase.from('announcement_claims').select('announcement_id'),
+		supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(30),
+		supabase.from('profiles').select('id, username').order('username')
 	]);
-	for (const res of [announcements, rateEvents, claimed]) check(res);
+	for (const res of [announcements, rateEvents, claimed, notifications, players]) check(res);
 	/** @type {Map<string, number>} */
 	const claims = new Map();
 	for (const c of claimed.data ?? []) {
@@ -270,7 +279,9 @@ export async function loadEvents() {
 	return {
 		announcements: /** @type {AnnouncementRow[]} */ (announcements.data ?? []),
 		rateEvents: /** @type {RateEventRow[]} */ (rateEvents.data ?? []),
-		claims
+		claims,
+		notifications: /** @type {NotificationRow[]} */ (notifications.data ?? []),
+		players: /** @type {PlayerRow[]} */ (players.data ?? [])
 	};
 }
 
@@ -331,4 +342,21 @@ export async function saveRateEvent(e) {
 export async function deleteRateEvent(id) {
 	check(await supabase.from('rate_events').delete().eq('id', id));
 	await refreshCatalog();
+}
+
+/**
+ * Envoie une notification privée : seul le joueur choisi la voit.
+ * @param {{ user_id: string, title: string, body: string }} n
+ */
+export async function sendNotification(n) {
+	check(
+		await supabase
+			.from('notifications')
+			.insert({ user_id: n.user_id, title: n.title.trim(), body: n.body.trim() })
+	);
+}
+
+/** @param {string} id */
+export async function deleteNotification(id) {
+	check(await supabase.from('notifications').delete().eq('id', id));
 }

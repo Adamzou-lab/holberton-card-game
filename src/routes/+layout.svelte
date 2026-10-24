@@ -4,9 +4,11 @@
 	import { page, updated } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
 	import Announcements from '#lib/components/Announcements.svelte';
+	import Notifications from '#lib/components/Notifications.svelte';
 	import {
 		game,
 		refreshAnnouncements,
+		refreshNotifications,
 		refreshPendingTrades,
 		signOut,
 		startGame
@@ -46,6 +48,7 @@
 		const timer = setInterval(() => {
 			refreshPendingTrades();
 			refreshAnnouncements();
+			refreshNotifications();
 			reloadIfIdle();
 		}, 60_000);
 		return () => clearInterval(timer);
@@ -125,7 +128,10 @@
 	</header>
 {/if}
 
-{#if game.session}<Announcements />{/if}
+{#if game.session}
+	<Announcements />
+	<Notifications />
+{/if}
 
 {#if game.loadError}
 	<div class="load-error" role="alert">

@@ -11,6 +11,7 @@ import { supabase } from './supabase.js';
  *   id: string, title: string, body: string, gift_boosters: number, starts_at: string,
  *   ends_at: string | null, claimed: boolean
  * }} Announcement
+ * @typedef {{ id: string, title: string, body: string, created_at: string }} PlayerNotification
  * @typedef {{ id: string, name: string, rarity_id: string, multiplier: number, starts_at: string, ends_at: string }} RateEvent
  * @typedef {{
  *   id: string, name: string, color: string, drop_weight: number, sort_order: number,
@@ -42,6 +43,7 @@ import { supabase } from './supabase.js';
  *   loadError: string,
  *   catalogLoaded: boolean,
  *   announcements: Announcement[],
+ *   notifications: PlayerNotification[],
  *   showAnnouncements: boolean,
  *   opening: boolean,
  *   keepPage: boolean,
@@ -82,6 +84,8 @@ export const game = $state({
 	catalogLoaded: false,
 	/** Annonces en cours (avec leur cadeau éventuel, déjà récupéré ou non). */
 	announcements: [],
+	/** Notifications privées non lues (message de l'admin pour ce joueur seulement). */
+	notifications: [],
 	/** Ouvre la fenêtre des annonces à la demande (pastille « cadeau à récupérer »). */
 	showAnnouncements: false,
 	/** Vrai pendant l'ouverture d'un booster : les annonces attendent la fin de la révélation. */
@@ -113,12 +117,20 @@ export function startGame() {
 		refreshProfile();
 		refreshPendingTrades();
 		refreshAnnouncements();
+		refreshNotifications();
 	});
 	// Une annonce publiée arrive tout de suite chez les joueurs qui ont le site ouvert.
 	supabase
 		.channel('annonces')
 		.on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, () => {
 			if (game.session) refreshAnnouncements();
+		})
+		.subscribe();
+	// Une notification privée arrive tout de suite chez son destinataire (lui seul la reçoit).
+	supabase
+		.channel('notifications')
+		.on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+			if (game.session) refreshNotifications();
 		})
 		.subscribe();
 	// Réglages, raretés, boosters et taux modifiés par l'admin : le catalogue suit sans rechargement.
@@ -154,7 +166,8 @@ async function refresh() {
 			refreshCatalog(),
 			refreshBoosterStatus(),
 			refreshPendingTrades(),
-			refreshAnnouncements()
+			refreshAnnouncements(),
+			refreshNotifications()
 		]);
 		if (profile.error || !profile.data) throw new Error('profil');
 		game.profile = profile.data;
@@ -218,7 +231,38 @@ export async function refreshAnnouncements() {
 	]);
 	if (list.error || claims.error) return;
 	const claimed = new Set((claims.data ?? []).map((c) => c.announcement_id));
-	game.announcements = (list.data ?? []).map((a) => ({ ...a, claimed: claimed.has(a.id) }));
+	// L'admin lit toutes les annonces : sa fenêtre, comme celle des joueurs, ne garde que celles
+	// en cours.
+	const now = serverNow();
+	game.announcements = (list.data ?? [])
+		.filter(
+			(a) =>
+				parseDate(a.starts_at).getTime() <= now &&
+				(!a.ends_at || parseDate(a.ends_at).getTime() > now)
+		)
+		.map((a) => ({ ...a, claimed: claimed.has(a.id) }));
+}
+
+/** Notifications privées non lues du joueur, de la plus ancienne à la plus récente. */
+export async function refreshNotifications() {
+	if (!game.session) return;
+	// L'admin peut lire toutes les notifications : on ne garde que celles du joueur connecté.
+	const { data, error } = await supabase
+		.from('notifications')
+		.select('id, title, body, created_at')
+		.eq('user_id', game.session.user.id)
+		.is('read_at', null)
+		.order('created_at');
+	if (!error) game.notifications = data ?? [];
+}
+
+/**
+ * Marque des notifications comme lues : elles disparaissent de l'écran.
+ * @param {string[]} ids
+ */
+export async function readNotifications(ids) {
+	game.notifications = game.notifications.filter((n) => !ids.includes(n.id));
+	await supabase.rpc('read_notifications', { p_ids: ids });
 }
 
 /**

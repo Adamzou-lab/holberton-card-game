@@ -10,6 +10,7 @@
 		deleteCharacter,
 		deleteRarity,
 		deleteRateEvent,
+		deleteNotification,
 		loadAdminData,
 		loadEvents,
 		saveAnnouncement,
@@ -19,6 +20,7 @@
 		saveCharacter,
 		saveRarities,
 		saveRateEvent,
+		sendNotification,
 		saveSettings
 	} from '#lib/admin-api.js';
 	import { intervalToHours, isGenericPhotoName, nameFromFilename, slugify } from '#lib/admin.js';
@@ -34,6 +36,8 @@
 	/** @typedef {import('#lib/admin-api.js').BoosterRow} BoosterRow */
 	/** @typedef {import('#lib/admin-api.js').AnnouncementRow} AnnouncementRow */
 	/** @typedef {import('#lib/admin-api.js').RateEventRow} RateEventRow */
+	/** @typedef {import('#lib/admin-api.js').NotificationRow} NotificationRow */
+	/** @typedef {import('#lib/admin-api.js').PlayerRow} PlayerRow */
 	/**
 	 * @typedef {{
 	 *   id?: string, title: string, body: string, gift: number | null, start: string, end: string
@@ -106,6 +110,11 @@
 	let annError = $state('');
 	let rateForm = $state(/** @type {RateForm} */ (blankRate()));
 	let rateError = $state('');
+	let notifications = $state(/** @type {NotificationRow[]} */ ([]));
+	/** Destinataires possibles d'une notification privée. */
+	let players = $state(/** @type {PlayerRow[]} */ ([]));
+	let notifForm = $state({ user_id: '', title: '', body: '' });
+	let notifError = $state('');
 	const clock = useServerClock();
 
 	const isAdmin = $derived(game.profile?.is_admin === true);
@@ -749,6 +758,8 @@
 			announcements = data.announcements;
 			rateEvents = data.rateEvents;
 			claims = data.claims;
+			notifications = data.notifications;
+			players = data.players;
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
 		}
@@ -876,6 +887,40 @@
 			await deleteRateEvent(ev.id);
 			if (rateForm.id === ev.id) resetRate();
 			notice = 'Événement de taux supprimé.';
+			await refreshEvents();
+		} catch (e) {
+			error = /** @type {Error} */ (e).message;
+		}
+	}
+
+	/** @param {string} id */
+	function playerName(id) {
+		return players.find((p) => p.id === id)?.username ?? 'un joueur';
+	}
+
+	async function persistNotification() {
+		notifError = '';
+		if (!notifForm.user_id) return (notifError = 'Choisis le joueur.');
+		if (!notifForm.title.trim()) return (notifError = 'Le titre est obligatoire.');
+		saving = true;
+		try {
+			await sendNotification(notifForm);
+			notice = `Notification envoyée à ${playerName(notifForm.user_id)}.`;
+			notifForm = { user_id: '', title: '', body: '' };
+			await refreshEvents();
+		} catch (e) {
+			notifError = /** @type {Error} */ (e).message;
+		} finally {
+			saving = false;
+		}
+	}
+
+	/** @param {NotificationRow} n */
+	async function removeNotification(n) {
+		if (!confirm(`Supprimer la notification « ${n.title} » ?`)) return;
+		try {
+			await deleteNotification(n.id);
+			notice = 'Notification supprimée.';
 			await refreshEvents();
 		} catch (e) {
 			error = /** @type {Error} */ (e).message;
@@ -1401,6 +1446,67 @@
 								<button class="btn ghost" onclick={resetRate}>Annuler</button>
 							{/if}
 						</div>
+					</div>
+				</section>
+
+				<section class="ev-col notif-col">
+					<h2>Notifications privées</h2>
+					<p class="muted small-text">
+						Un message que seul le joueur choisi voit, à son arrivée sur le site ou en direct.
+					</p>
+					<div class="notif-grid">
+						<div class="settings ev-form" id="notif-form">
+							<h3>Nouvelle notification</h3>
+							<label>
+								<span>Joueur</span>
+								<select class="field" bind:value={notifForm.user_id}>
+									<option value="">Choisir un joueur</option>
+									{#each players as p (p.id)}<option value={p.id}>{p.username}</option>{/each}
+								</select>
+							</label>
+							<label>
+								<span>Titre</span>
+								<input class="field" maxlength="80" bind:value={notifForm.title} />
+							</label>
+							<label>
+								<span>Message (facultatif)</span>
+								<textarea class="field" rows="3" maxlength="600" bind:value={notifForm.body}
+								></textarea>
+							</label>
+							{#if notifError}<p class="msg error" role="alert">{notifError}</p>{/if}
+							<div class="inline">
+								<button class="btn" onclick={persistNotification} disabled={saving}>Envoyer</button>
+							</div>
+						</div>
+						{#if !notifications.length}
+							<p class="muted small-text">Aucune notification envoyée pour l'instant.</p>
+						{:else}
+							<div class="ev-list">
+								{#each notifications as n (n.id)}
+									<article class="ev-item">
+										<header class="ev-head">
+											<h3>{n.title}</h3>
+											<span class="pill mono" class:pill-soon={!n.read_at}
+												>{n.read_at ? 'lue' : 'non lue'}</span
+											>
+										</header>
+										{#if n.body}<p class="ev-body">{excerpt(n.body)}</p>{/if}
+										<p class="ev-meta mono">
+											<span class="for">pour {playerName(n.user_id)}</span>
+											<span>envoyée le {shortDate(n.created_at)}</span>
+											{#if n.read_at}<span>lue le {shortDate(n.read_at)}</span>{/if}
+										</p>
+										<div class="ev-actions">
+											<button
+												class="link danger"
+												onclick={() => removeNotification(n)}
+												aria-label="Supprimer la notification {n.title}">supprimer</button
+											>
+										</div>
+									</article>
+								{/each}
+							</div>
+						{/if}
 					</div>
 				</section>
 			</div>
@@ -2456,6 +2562,14 @@
 		background: var(--rc);
 		box-shadow: 0 0 8px var(--rc);
 	}
+	.for {
+		color: var(--gold);
+	}
+	.notif-grid {
+		display: grid;
+		gap: 16px;
+		align-items: start;
+	}
 	.mult {
 		font-size: 0.9rem;
 		font-weight: 800;
@@ -2465,6 +2579,12 @@
 		.events {
 			grid-template-columns: 1fr 1fr;
 			align-items: start;
+		}
+		.notif-col {
+			grid-column: 1 / -1;
+		}
+		.notif-grid {
+			grid-template-columns: 1fr 1fr;
 		}
 	}
 
