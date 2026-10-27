@@ -420,12 +420,26 @@ export async function recyclePreview(cardId = null) {
 }
 
 /**
+ * Doublons recyclables par rareté (seules les raretés qui en ont) et Hippo Coins qu'ils rapportent.
+ * @returns {Promise<{ rarity_id: string, copies: number, coins: number }[]>}
+ */
+export async function recyclePreviewByRarity() {
+	const { data, error } = await supabase.rpc('recycle_preview_by_rarity');
+	if (error) throw error;
+	return data ?? [];
+}
+
+/**
  * Recycle les doublons (tous, ou ceux d'une carte) : on garde toujours un exemplaire.
+ * rarityIds limite le recyclage à ces raretés (toutes si absent).
  * @param {string | null} [cardId]
+ * @param {string[] | null} [rarityIds]
  * @returns {Promise<{ copies: number, coins: number }>}
  */
-export async function recycleDuplicates(cardId = null) {
-	const { data, error } = await supabase.rpc('recycle_duplicates', { p_card_id: cardId }).single();
+export async function recycleDuplicates(cardId = null, rarityIds = null) {
+	const { data, error } = await supabase
+		.rpc('recycle_duplicates', { p_card_id: cardId, p_rarity_ids: rarityIds })
+		.single();
 	await refreshProfile();
 	if (error) throw error;
 	return /** @type {{ copies: number, coins: number }} */ (data);

@@ -1,7 +1,7 @@
 -- Tests des Hippo Coins : recyclage des doublons et achat de boosters.
 -- Joueur A : ...0002, joueur B : ...0003 (amis dans le seed). Commune Holberton de Niko : 5 HC.
 begin;
-select plan(14);
+select plan(17);
 
 delete from public.trades;
 delete from public.booster_openings;
@@ -30,6 +30,12 @@ select results_eq('select copies, coins from public.recycle_preview()', $$values
   'l''aperçu compte les doublons et leur valeur');
 select throws_ok($$select * from public.buy_boosters('holberton', 1)$$, 'P0001', 'Pas assez d''Hippo Coins',
   'pas d''achat sans assez d''Hippo Coins');
+select results_eq('select rarity_id, copies, coins from public.recycle_preview_by_rarity()',
+  $$values ('commune'::text, 2, 10)$$, 'l''aperçu par rareté ne liste que les raretés avec des doublons');
+select results_eq($$select copies, coins from public.recycle_duplicates(null, array['rare'])$$,
+  $$values (0, 0)$$, 'seules les raretés choisies sont recyclées');
+select is((select count(*) from public.user_cards where owner_id = '00000000-0000-4000-8000-000000000002'),
+  4::bigint, 'les doublons des raretés non choisies restent');
 select results_eq('select copies, coins from public.recycle_duplicates()', $$values (2, 10)$$,
   'le recyclage rapporte la valeur des doublons');
 select is((select hippo_coins from public.profiles where id = '00000000-0000-4000-8000-000000000002'), 10,

@@ -2,6 +2,7 @@
 	import { fade, scale } from 'svelte/transition';
 	import Card from '#lib/components/Card.svelte';
 	import OwnersDialog from '#lib/components/OwnersDialog.svelte';
+	import RecycleDialog from '#lib/components/RecycleDialog.svelte';
 	import { groupByCharacter, metFirst } from '#lib/characters.js';
 	import { formatCoins } from '#lib/coins.js';
 	import { countByCard } from '#lib/format.js';
@@ -31,6 +32,8 @@
 	/** Carte manquante dont on cherche les propriétaires. */
 	let whoHas = $state(/** @type {any} */ (null));
 	let busy = $state(false);
+	/** Fenêtre de recyclage par rareté ouverte. */
+	let recycling = $state(false);
 	let recycleMsg = $state(
 		/** @type {{ kind: 'ok' | 'error' | 'muted', text: string } | null} */ (null)
 	);
@@ -95,10 +98,10 @@
 	);
 
 	/**
-	 * Recycle les doublons (tous, ou ceux d'une carte) après confirmation, puis recharge la collection.
-	 * @param {string | null} [cardId]
+	 * Recycle les doublons d'une carte après confirmation, puis recharge la collection.
+	 * @param {string} cardId
 	 */
-	async function recycle(cardId = null) {
+	async function recycle(cardId) {
 		const uid = game.session?.user.id;
 		if (!uid || busy) return;
 		busy = true;
@@ -129,8 +132,8 @@
 			};
 		} finally {
 			busy = false;
-			// Depuis la fenêtre d'une carte, elle se ferme une fois l'opération faite (annulation exceptée).
-			if (cardId && !cancelled) selected = null;
+			// La fenêtre de la carte se ferme une fois l'opération faite (annulation exceptée).
+			if (!cancelled) selected = null;
 		}
 	}
 
@@ -156,7 +159,14 @@
 		</p>
 	{/if}
 	<div class="recycle">
-		<button class="btn ghost" onclick={() => recycle()} disabled={busy}>
+		<button
+			class="btn ghost"
+			onclick={() => {
+				recycleMsg = null;
+				recycling = true;
+			}}
+			disabled={busy}
+		>
 			Recycler mes doublons
 		</button>
 		{#if recycleMsg}
@@ -248,6 +258,13 @@
 		card={whoHas}
 		mystery={!met.has(whoHas.character_id)}
 		onclose={() => (whoHas = null)}
+	/>
+{/if}
+
+{#if recycling}
+	<RecycleDialog
+		onclose={() => (recycling = false)}
+		ondone={() => game.session && load(game.session.user.id)}
 	/>
 {/if}
 
